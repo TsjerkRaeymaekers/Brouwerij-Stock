@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     JSON,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -90,15 +91,34 @@ class Supplier(Base):
     address = Column(String(500))
 
 
+class IncomingDocument(Base):
+    __tablename__ = "incoming_documents"
+    id = Column(Integer, primary_key=True)
+    document_type = Column(String(50), nullable=False, default="DELIVERY_NOTE")
+    supplier_id = Column(ForeignKey("suppliers.id"))
+    delivery_note_number = Column(String(100))
+    file_name = Column(String(255), nullable=False)
+    content_type = Column(String(100), nullable=False)
+    file_data = Column(LargeBinary, nullable=False)
+    status = Column(String(30), nullable=False, default="UPLOADED")
+    extracted_data = Column(JSON)
+    error_message = Column(Text)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    lots = relationship("IngredientLot", back_populates="incoming_document")
+    receipts = relationship("Receipt", back_populates="incoming_document")
+
+
 class IngredientLot(Base):
     __tablename__ = "ingredient_lots"
     __table_args__ = (UniqueConstraint("ingredient_id", "lot_code", name="uq_ingredient_lot"),)
     id = Column(Integer, primary_key=True)
     ingredient_id = Column(ForeignKey("ingredients.id"), nullable=False)
     supplier_id = Column(ForeignKey("suppliers.id"))
+    incoming_document_id = Column(ForeignKey("incoming_documents.id"))
     lot_code = Column(String(100), nullable=False)
     expiry_date = Column(Date)
     status = Column(String(30), nullable=False, default="ACTIVE")
+    incoming_document = relationship("IncomingDocument", back_populates="lots")
 
 
 class Invoice(Base):
@@ -125,9 +145,11 @@ class Receipt(Base):
     id = Column(Integer, primary_key=True)
     invoice_line_id = Column(ForeignKey("invoice_lines.id"))
     ingredient_lot_id = Column(ForeignKey("ingredient_lots.id"), nullable=False)
+    incoming_document_id = Column(ForeignKey("incoming_documents.id"))
     received_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     quantity = Column(Numeric(14, 6), nullable=False)
     unit = Column(String(20), nullable=False)
+    incoming_document = relationship("IncomingDocument", back_populates="receipts")
 
 
 class BeerType(Base):

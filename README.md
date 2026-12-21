@@ -26,6 +26,12 @@ python -m app.seed
 
 De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindproducten en AC4, rapporten, traceerbaarheid, leveringen en wettelijke configuratie.
 
+- `/incoming`: upload leveringsbonnen, facturen en foto's voor optionele Mistral OCR-extractie, of importeer CSV/XLSX. Geëxtraheerde regels worden eerst getoond ter controle voordat receipts en voorraadbewegingen worden aangemaakt.
+- `/basislijsten`: beheer biotypes, basislijstversies en receptuurregels per hectoliter.
+- `/reports/all`: geconsolideerde, printbare accijnsrapporten voor brouwersgegevens, basislijsten, brouwaangifte, voorraadfiches, werkregister, verliezen en AC4.
+
+CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantity`. Optionele kolommen zijn `category`, `expiry_date`, `supplier`, `delivery_note` en `received_at`; een voorbeeld is beschikbaar via `/incoming/template.csv`.
+
 ## Tests
 
 ```bash
@@ -37,7 +43,10 @@ De tests gebruiken een in-memory SQLite-database. Productie en lokale ontwikkeli
 ## Configuratie
 
 - `DATABASE_URL`: databaseverbinding.
-- `fermenter.overfill_percent`: maximale overfill buiten de nominale gistvatcapaciteit, standaard `20`.
+- `MISTRAL_API_KEY`: optionele API-sleutel voor Mistral OCR en gestructureerde extractie; nooit in de repository of templates zetten.
+- `MISTRAL_OCR_MODEL`: optioneel, standaard `mistral-ocr-latest`.
+- `MISTRAL_CHAT_MODEL`: optioneel, standaard `mistral-small-latest`.
+- `fermenter.overfill_percent`: maximale overfill buiten de nominale gistvatcapaciteit, standaard `20`; centraal beheerd via Settings/API.
 - `headspace_percent` per gistvat: informatieve headspace, standaard `30`.
 
 Tariefversies, Plato-categorieën en verpakkingsregels worden via de API of het configuratiescherm beheerd. Controleer actuele Belgische accijns- en verpakkingsregels vóór productiegebruik; deze applicatie vervangt geen juridisch of fiscaal advies.

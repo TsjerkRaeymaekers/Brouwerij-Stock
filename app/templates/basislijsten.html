@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Basislijsten · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Basislijsten en receptuur</h1>
+<p>Beheer per biersoort de graden Plato en de hoeveelheden en aard van de grondstoffen per hectoliter eindproduct. <a href="/reports/basislijst">Printbaar basislijstrapport</a>.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/ui/beer-types">
+  <h2>Nieuw biotype</h2>
+  <label>Naam <input name="name" required></label>
+  <label>Beschrijving <input name="description"></label>
+  <label>Graden Plato <input name="plato" type="number" step="0.01"></label>
+  <label>Brouwrendement <input name="brewing_yield" type="number" step="0.01"></label>
+  <button type="submit">Biotype opslaan</button>
+</form>
+<form method="post" action="/ui/basislijst-versions">
+  <h2>Nieuwe basislijstversie</h2>
+  <label>Biotype
+    <select name="beer_type_id" required>{% for beer_type in beer_types %}<option value="{{ beer_type.id }}">{{ beer_type.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Versie <input name="version_number" required></label>
+  <label>Status
+    <select name="status"><option value="DRAFT">Concept</option><option value="ACTIVE">Actief</option><option value="APPROVED">Goedgekeurd</option></select>
+  </label>
+  <label>Van kracht vanaf <input name="effective_from" type="date" required></label>
+  <label>Van kracht tot <input name="effective_to" type="date"></label>
+  <label>Documentreferentie <input name="document_reference"></label>
+  <button type="submit">Basislijst aanmaken</button>
+</form>
+<form method="post" action="/ui/basislijst-lines">
+  <h2>Receptuurregel toevoegen</h2>
+  <label>Basislijstversie
+    <select name="basislijst_version_id" required>{% for row in version_rows %}<option value="{{ row.version.id }}">{{ row.beer_type.name }} — {{ row.version.version_number }}</option>{% endfor %}</select>
+  </label>
+  <label>Grondstof
+    <select name="ingredient_id" required>{% for ingredient in ingredients %}<option value="{{ ingredient.id }}">{{ ingredient.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Hoeveelheid per hl <input name="quantity_per_hl" type="number" step="0.000001" required></label>
+  <label>Eenheid <input name="unit" value="kg" required></label>
+  <label><input name="post_fermentation" type="checkbox" value="true" style="width:auto"> Toevoeging na gisting</label>
+  <button type="submit">Regel opslaan</button>
+</form>
+<h2>Bestaande basislijsten</h2>
+{% for row in version_rows %}
+<section>
+  <h3>{{ row.beer_type.name }} — versie {{ row.version.version_number }} ({{ row.version.status }})</h3>
+  <p>Van kracht vanaf {{ row.version.effective_from }}{% if row.version.effective_to %} tot {{ row.version.effective_to }}{% endif %}{% if row.version.document_reference %} · {{ row.version.document_reference }}{% endif %} · <a href="/reports/basislijst?version_id={{ row.version.id }}">Rapport</a></p>
+  <table>
+    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
+    <tbody>{% for line in row.lines %}<tr><td>{{ line.ingredient.name if line.ingredient else line.line.ingredient_id }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Ja' if line.line.post_fermentation else 'Nee' }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% else %}
+<p>Nog geen basislijsten. Maak eerst een biotype en een basislijstversie aan.</p>
+{% endfor %}
+{% endblock %}

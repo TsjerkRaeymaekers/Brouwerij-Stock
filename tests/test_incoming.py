@@ -1,0 +1,203 @@
+import io
+import json
+from decimal import Decimal
+
+import httpx
+from openpyxl import Workbook
+
+from app import services
+from app.models import (
+    BasislijstLine,
+    BasislijstVersion,
+    BeerType,
+    IncomingDocument,
+    Ingredient,
+    IngredientLot,
+    Receipt,
+    StockMovement,
+)
+
+
+CSV_CONTENT = (
+    "ingredient,category,unit,lot_code,quantity,expiry_date,supplier,delivery_note\n"
+    "Mout,mout,kg,LOT-001,25,2027-01-01,Leverd,DL-001\n"
+)
+
+
+def test_csv_import_creates_and_supplements_traceable_lots(db, client):
+    response = client.post(
+        "/ui/incoming/import-file",
+        files={"file": ("delivery.csv", CSV_CONTENT, "text/csv")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    document = db.query(IncomingDocument).one()
+    ingredient = db.query(Ingredient).filter_by(name="Mout").one()
+    lot = db.query(IngredientLot).filter_by(lot_code="LOT-001").one()
+    assert lot.ingredient_id == ingredient.id
+    assert lot.incoming_document_id == document.id
+    receipt = db.query(Receipt).one()
+    assert receipt.incoming_document_id == document.id
+    assert db.query(StockMovement).count() == 1
+    assert client.get(f"/incoming/{document.id}").status_code == 200
+    assert client.get("/reports/all").status_code == 200
+
+    response = client.post(
+        "/ui/incoming/import-file",
+        files={"file": ("delivery.csv", CSV_CONTENT, "text/csv")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert db.query(IngredientLot).count() == 1
+    assert db.query(Receipt).count() == 2
+    assert db.query(StockMovement).count() == 2
+
+
+def test_semicolon_csv_import_parser():
+    rows = services.parse_incoming_file(
+        "delivery.csv",
+        "ingredient;unit;lot_code;quantity\nMout;kg;LOT-2;10\n".encode(),
+    )
+    assert rows[0].lot_code == "LOT-2"
+    assert rows[0].quantity == Decimal("10")
+
+
+def test_excel_import_parser(db):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["ingredient", "unit", "lot_code", "quantity", "expiry_date"])
+    sheet.append(["Hop", "kg", "HOP-1", "12,5", "2027-02-01"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    rows = services.parse_incoming_file("incoming.xlsx", buffer.getvalue())
+    assert len(rows) == 1
+    assert rows[0].ingredient == "Hop"
+    assert rows[0].quantity == Decimal("12.5")
+    assert str(rows[0].expiry_date) == "2027-02-01"
+
+
+def test_basislijst_forms_and_report_pages(db, client):
+    response = client.post(
+        "/ui/beer-types",
+        data={"name": "Testbier", "plato": "12.5", "brewing_yield": "85"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    beer_type = db.query(BeerType).filter_by(name="Testbier").one()
+    response = client.post(
+        "/ui/basislijst-versions",
+        data={
+            "beer_type_id": str(beer_type.id),
+            "version_number": "V1",
+            "status": "ACTIVE",
+            "effective_from": "2026-01-01",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    version = db.query(BasislijstVersion).filter_by(version_number="V1").one()
+    ingredient = Ingredient(name="Testmout", category="mout", unit="kg", min_stock=0)
+    db.add(ingredient)
+    db.commit()
+    response = client.post(
+        "/ui/basislijst-lines",
+        data={
+            "basislijst_version_id": str(version.id),
+            "ingredient_id": str(ingredient.id),
+            "quantity_per_hl": "250",
+            "unit": "kg",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert db.query(BasislijstLine).count() == 1
+    assert client.get("/basislijsten").status_code == 200
+    assert client.get(f"/reports/basislijst?version_id={version.id}").status_code == 200
+
+
+def test_ai_upload_without_api_key_is_reviewable_error(db, client, monkeypatch):
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    response = client.post(
+        "/ui/incoming/upload",
+        data={"use_ai": "true", "document_type": "DELIVERY_NOTE"},
+        files={"file": ("delivery.pdf", b"%PDF-1.4 test", "application/pdf")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    document = db.query(IncomingDocument).one()
+    assert document.status == "ERROR"
+    assert "AI_NOT_CONFIGURED" in document.error_message
+    assert client.get(f"/incoming/{document.id}").status_code == 200
+
+
+def test_mistral_extraction_uses_ocr_and_validates_items(monkeypatch):
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, url, **kwargs):
+            requests.append((url, kwargs))
+            if url.endswith("/ocr"):
+                return FakeResponse({"pages": [{"markdown": "Mout 25 kg lot LOT-1"}]})
+            return FakeResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "items": [
+                                            {
+                                                "ingredient": "Mout",
+                                                "category": "mout",
+                                                "unit": "kg",
+                                                "lot_code": "LOT-1",
+                                                "quantity": 25,
+                                                "expiry_date": None,
+                                                "supplier": "Leverd",
+                                                "delivery_note": "DL-1",
+                                                "received_at": None,
+                                            }
+                                        ]
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    document = IncomingDocument(
+        file_name="delivery.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+    )
+    rows = services.extract_incoming_document(document)
+    assert len(rows) == 1
+    assert rows[0].lot_code == "LOT-1"
+    assert rows[0].quantity == Decimal("25")
+    assert requests[0][0].endswith("/ocr")
+    assert requests[0][1]["json"]["document"]["document_url"].startswith(
+        "data:application/pdf;base64,"
+    )
+    assert requests[1][0].endswith("/chat/completions")

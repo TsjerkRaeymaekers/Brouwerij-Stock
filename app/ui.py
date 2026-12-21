@@ -1,35 +1,48 @@
+import os
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from app import services
 from app.database import get_db
 from app.models import (
+    BeerType,
+    BasislijstLine,
     BasislijstVersion,
     Batch,
+    BrewDeclaration,
+    Brewery,
     Customer,
     ExciseDeclaration,
     ExciseRateVersion,
     Fermenter,
     FermenterTransfer,
     FinishedGoodLot,
+    IncomingDocument,
     Ingredient,
     IngredientLot,
+    LossEvent,
     PackagingRule,
     PackagingType,
     PlatoCategory,
+    Receipt,
     ReleaseForConsumption,
     Shipment,
     ShipmentLine,
     StockMovement,
+    Supplier,
     TaxWarehouse,
 )
 from app.schemas import (
+    BeerTypeCreate,
+    BasislijstLineCreate,
+    BasislijstVersionCreate,
     CustomerCreate,
     FermenterCreate,
     FermenterTransferCreate,
@@ -76,24 +89,19 @@ def inventory_context(db: Session):
 
 
 def fermenter_context(db: Session):
-    overfill = services.get_overfill_percent(db)
-    rows = []
-    for fermenter in db.query(Fermenter).order_by(Fermenter.name).all():
-        capacity = services.dec(fermenter.capacity_l)
-        rows.append(
-            {
-                "fermenter": fermenter,
-                "volume": services.fermenter_volume(db, fermenter.id),
-                "max_allowed": capacity * (Decimal("1") + overfill / Decimal("100")),
-            }
-        )
+    rows = [
+        {
+            "fermenter": fermenter,
+            "volume": services.fermenter_volume(db, fermenter.id),
+        }
+        for fermenter in db.query(Fermenter).order_by(Fermenter.name).all()
+    ]
     return {
         "fermenter_rows": rows,
         "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
         "warehouses": db.query(TaxWarehouse).order_by(TaxWarehouse.permit_number).all(),
         "batches": db.query(Batch).order_by(Batch.batch_number).all(),
         "transfers": db.query(FermenterTransfer).order_by(FermenterTransfer.id.desc()).all(),
-        "overfill": overfill,
     }
 
 
@@ -133,6 +141,51 @@ def reports_context(db: Session):
         "movements": db.query(StockMovement).order_by(StockMovement.id.desc()).all(),
         "versions": db.query(BasislijstVersion).order_by(BasislijstVersion.id).all(),
         "declarations": db.query(ExciseDeclaration).order_by(ExciseDeclaration.id.desc()).all(),
+    }
+
+
+def basislijst_manage_context(db: Session):
+    versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id.desc()).all()
+    return {
+        "beer_types": db.query(BeerType).order_by(BeerType.name).all(),
+        "versions": versions,
+        "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
+        "version_rows": [
+            {
+                "version": version,
+                "beer_type": db.get(BeerType, version.beer_type_id),
+                "lines": [
+                    {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
+                    for line in version.lines
+                ],
+            }
+            for version in versions
+        ],
+    }
+
+
+def incoming_context(db: Session):
+    return {
+        "documents": db.query(IncomingDocument).order_by(IncomingDocument.id.desc()).all(),
+        "suppliers": db.query(Supplier).order_by(Supplier.name).all(),
+        "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
+    }
+
+
+def all_reports_context(db: Session):
+    basislijst = basislijst_manage_context(db)
+    return {
+        **reports_context(db),
+        "version_rows": basislijst["version_rows"],
+        "brew_declarations": db.query(BrewDeclaration).order_by(BrewDeclaration.id.desc()).all(),
+        "losses": db.query(LossEvent).order_by(LossEvent.id.desc()).all(),
+        "releases": db.query(ReleaseForConsumption).order_by(ReleaseForConsumption.id.desc()).all(),
+        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all(),
+        "lots": db.query(IngredientLot).order_by(IngredientLot.id.desc()).all(),
+        "ingredients": basislijst["ingredients"],
+        "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
+        "beer_types": basislijst["beer_types"],
+        "breweries": db.query(Brewery).order_by(Brewery.id).all(),
     }
 
 
@@ -588,3 +641,250 @@ def create_plato_category_ui(
 def seed_ui(db: Session = Depends(get_db)):
     seed_demo(db)
     return RedirectResponse(url="/", status_code=303)
+
+
+@router.get("/basislijsten", include_in_schema=False)
+def basislijsten_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+    return templates.TemplateResponse(
+        "basislijsten.html",
+        {"request": request, **basislijst_manage_context(db), "error": error},
+    )
+
+
+@router.post("/ui/beer-types", include_in_schema=False)
+def create_beer_type_ui(
+    name: str = Form(...),
+    description: str | None = Form(None),
+    plato: Decimal | None = Form(None),
+    brewing_yield: Decimal | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        BeerType,
+        BeerTypeCreate(name=name, description=description, plato=plato, brewing_yield=brewing_yield),
+    )
+    return RedirectResponse(url="/basislijsten", status_code=303)
+
+
+@router.post("/ui/basislijst-versions", include_in_schema=False)
+def create_basislijst_version_ui(
+    beer_type_id: int = Form(...),
+    version_number: str = Form(...),
+    status: str = Form("DRAFT"),
+    effective_from: date = Form(...),
+    effective_to: date | None = Form(None),
+    document_reference: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        BasislijstVersion,
+        BasislijstVersionCreate(
+            beer_type_id=beer_type_id,
+            version_number=version_number,
+            status=status,
+            effective_from=effective_from,
+            effective_to=effective_to,
+            document_reference=document_reference,
+        ),
+    )
+    return RedirectResponse(url="/basislijsten", status_code=303)
+
+
+@router.post("/ui/basislijst-lines", include_in_schema=False)
+def create_basislijst_line_ui(
+    basislijst_version_id: int = Form(...),
+    ingredient_id: int = Form(...),
+    quantity_per_hl: Decimal = Form(...),
+    unit: str = Form(...),
+    post_fermentation: bool = Form(False),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        BasislijstLine,
+        BasislijstLineCreate(
+            basislijst_version_id=basislijst_version_id,
+            ingredient_id=ingredient_id,
+            quantity_per_hl=quantity_per_hl,
+            unit=unit,
+            post_fermentation=post_fermentation,
+        ),
+    )
+    return RedirectResponse(url="/basislijsten", status_code=303)
+
+
+@router.get("/reports/all", include_in_schema=False)
+def all_reports_page(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(
+        "all_reports.html",
+        {"request": request, **all_reports_context(db)},
+    )
+
+
+def incoming_error_page(request: Request, db: Session, message: str, status_code: int = 409):
+    return templates.TemplateResponse(
+        "incoming.html",
+        {"request": request, **incoming_context(db), "error": message},
+        status_code=status_code,
+    )
+
+
+@router.get("/incoming", include_in_schema=False)
+def incoming_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    message: str | None = None,
+    error: str | None = None,
+):
+    return templates.TemplateResponse(
+        "incoming.html",
+        {"request": request, **incoming_context(db), "message": message, "error": error},
+    )
+
+
+@router.get("/incoming/template.csv", include_in_schema=False)
+def incoming_template():
+    content = (
+        "ingredient,category,unit,lot_code,quantity,expiry_date,supplier,delivery_note\n"
+        "Mout,mout,kg,LOT-001,25,2027-01-01,Leverd,DL-001\n"
+    )
+    return Response(
+        content=content,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=incoming-template.csv"},
+    )
+
+
+@router.post("/ui/incoming/upload", include_in_schema=False)
+async def upload_incoming_document(
+    request: Request,
+    file: UploadFile = File(...),
+    document_type: str = Form("DELIVERY_NOTE"),
+    supplier_id: int | None = Form(None),
+    delivery_note_number: str | None = Form(None),
+    use_ai: bool = Form(False),
+    db: Session = Depends(get_db),
+):
+    data = await file.read()
+    if not data:
+        return incoming_error_page(request, db, "Leeg bestand")
+    if len(data) > 10 * 1024 * 1024:
+        return incoming_error_page(request, db, "Bestand is groter dan 10 MB")
+    content_type = file.content_type or "application/octet-stream"
+    document = IncomingDocument(
+        document_type=document_type,
+        supplier_id=supplier_id,
+        delivery_note_number=delivery_note_number or None,
+        file_name=file.filename or "upload",
+        content_type=content_type,
+        file_data=data,
+        status="UPLOADED",
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+    if use_ai:
+        try:
+            rows = services.extract_incoming_document(document)
+            document.extracted_data = {"items": [row.model_dump(mode="json") for row in rows]}
+            document.status = "REVIEW"
+            document.error_message = None
+            db.commit()
+        except services.BusinessRuleError as exc:
+            document.status = "ERROR"
+            document.error_message = f"{exc.code}: {exc.message}"
+            db.commit()
+    return RedirectResponse(url=f"/incoming/{document.id}", status_code=303)
+
+
+@router.post("/ui/incoming/import-file", include_in_schema=False)
+async def import_incoming_file(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        return incoming_error_page(request, db, "Bestand is leeg of groter dan 10 MB")
+    try:
+        rows = services.parse_incoming_file(file.filename or "import.csv", data)
+    except services.BusinessRuleError as exc:
+        return incoming_error_page(request, db, f"{exc.code}: {exc.message}")
+    document = IncomingDocument(
+        document_type="EXCEL_CSV",
+        file_name=file.filename or "import.csv",
+        content_type=file.content_type or "application/octet-stream",
+        file_data=data,
+        status="REVIEW",
+        extracted_data={"items": [row.model_dump(mode="json") for row in rows]},
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+    try:
+        summary = services.import_incoming_rows(db, rows, document=document)
+    except services.BusinessRuleError as exc:
+        document.status = "ERROR"
+        document.error_message = f"{exc.code}: {exc.message}"
+        db.commit()
+        return RedirectResponse(url=f"/incoming/{document.id}", status_code=303)
+    document.status = "IMPORTED"
+    document.error_message = None
+    db.commit()
+    message = (
+        f"Import voltooid: {summary['ingredients_created']} nieuwe grondstof(fiche(s)), "
+        f"{summary['lots_created']} nieuwe lot(s), {summary['lots_supplemented']} aangevuld lot(len)."
+    )
+    return RedirectResponse(url=f"/incoming?message={quote(message)}", status_code=303)
+
+
+@router.get("/incoming/{document_id}", include_in_schema=False)
+def incoming_document_page(
+    request: Request,
+    document_id: int,
+    db: Session = Depends(get_db),
+    message: str | None = None,
+):
+    document = db.get(IncomingDocument, document_id)
+    if document is None:
+        return Response("Document not found", status_code=404)
+    items = (document.extracted_data or {}).get("items", [])
+    return templates.TemplateResponse(
+        "incoming_detail.html",
+        {
+            "request": request,
+            "document": document,
+            "supplier": db.get(Supplier, document.supplier_id) if document.supplier_id else None,
+            "items": items,
+            "receipts": db.query(Receipt).filter_by(incoming_document_id=document.id).all(),
+            "message": message,
+        },
+    )
+
+
+@router.post("/ui/incoming/{document_id}/import", include_in_schema=False)
+def import_extracted_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+):
+    document = db.get(IncomingDocument, document_id)
+    if document is None:
+        return Response("Document not found", status_code=404)
+    items = (document.extracted_data or {}).get("items", [])
+    try:
+        summary = services.import_incoming_rows(db, items, document=document)
+    except services.BusinessRuleError as exc:
+        document.status = "ERROR"
+        document.error_message = f"{exc.code}: {exc.message}"
+        db.commit()
+        return RedirectResponse(url=f"/incoming/{document.id}", status_code=303)
+    document.status = "IMPORTED"
+    document.error_message = None
+    db.commit()
+    message = (
+        f"Import voltooid: {summary['ingredients_created']} nieuwe grondstof(fiche(s)), "
+        f"{summary['lots_created']} nieuwe lot(s), {summary['lots_supplemented']} aangevuld lot(len)."
+    )
+    return RedirectResponse(url=f"/incoming/{document.id}?message={quote(message)}", status_code=303)

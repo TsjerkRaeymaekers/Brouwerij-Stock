@@ -18,9 +18,9 @@
 </form>
 <h2>Huidige volumes</h2>
 <table>
-  <thead><tr><th>Gistvat</th><th>Volume (l)</th><th>Capaciteit (l)</th><th>Maximum met overfill (l)</th></tr></thead>
+  <thead><tr><th>Gistvat</th><th>Volume (l)</th><th>Capaciteit (l)</th></tr></thead>
   <tbody>
-  {% for row in fermenter_rows %}<tr><td>{{ row.fermenter.name }}</td><td>{{ row.volume }}</td><td>{{ row.fermenter.capacity_l }}</td><td>{{ row.max_allowed }}</td></tr>{% endfor %}
+  {% for row in fermenter_rows %}<tr><td>{{ row.fermenter.name }}</td><td>{{ row.volume }}</td><td>{{ row.fermenter.capacity_l }}</td></tr>{% endfor %}
   </tbody>
 </table>
 <form method="post" action="/ui/transfers">

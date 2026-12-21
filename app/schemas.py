@@ -46,6 +46,18 @@ class IngredientCreate(BaseSchema):
     min_stock: Decimal = Decimal("0")
 
 
+class IncomingRow(BaseSchema):
+    ingredient: str
+    category: str = "RAW_MATERIAL"
+    unit: str
+    lot_code: str
+    quantity: Decimal
+    expiry_date: date | None = None
+    supplier: str | None = None
+    delivery_note: str | None = None
+    received_at: datetime | None = None
+
+
 class BeerTypeCreate(BaseSchema):
     name: str
     description: str | None = None

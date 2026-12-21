@@ -9,9 +9,12 @@ def test_seed_and_ui_pages(db, client):
     for path in [
         "/",
         "/inventory",
+        "/incoming",
+        "/basislijsten",
         "/fermenters",
         "/finished-goods",
         "/reports",
+        "/reports/all",
         "/reports/basislijst",
         "/reports/ac4",
         "/traceability",

@@ -293,7 +293,6 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
             "batch_count": db.query(Batch).count(),
             "ingredient_lot_count": db.query(IngredientLot).count(),
             "finished_lot_count": db.query(FinishedGoodLot).count(),
-            "overfill_percent": services.get_overfill_percent(db),
         },
     )
 

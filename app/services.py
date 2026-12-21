@@ -1,5 +1,10 @@
+import base64
+import csv
+import io
+import json
+import os
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -20,6 +25,8 @@ from app.models import (
     FinishedGoodLot,
     Fermenter,
     FermenterTransfer,
+    IncomingDocument,
+    Ingredient,
     IngredientLot,
     LossEvent,
     PackagingRule,
@@ -30,12 +37,14 @@ from app.models import (
     Shipment,
     ShipmentLine,
     StockMovement,
+    Supplier,
     TaxWarehouse,
 )
 from app.schemas import (
     BatchCreate,
     FermenterTransferCreate,
     FinishedGoodLotCreate,
+    IncomingRow,
     IngredientLotCreate,
     ReleaseCreate,
     ShipmentCreate,
@@ -200,6 +209,315 @@ def receive_ingredient_lot(db: Session, payload: IngredientLotCreate) -> Ingredi
     audit(db, "ingredient_lots", lot.id, "RECEIPT", new_values={"lot_code": lot.lot_code})
     db.commit()
     return lot
+
+
+_IMPORT_FIELD_ALIASES = {
+    "ingredient": ("ingredient", "grondstof", "name", "naam", "product"),
+    "category": ("category", "categorie"),
+    "unit": ("unit", "eenheid"),
+    "lot_code": ("lot_code", "lot", "lotnummer", "batch", "batchnummer"),
+    "quantity": ("quantity", "hoeveelheid"),
+    "expiry_date": ("expiry_date", "houdbaar_tot", "vervaldatum"),
+    "supplier": ("supplier", "leverancier"),
+    "delivery_note": ("delivery_note", "leveringsbon", "leveringsbonnummer"),
+    "received_at": ("received_at", "ontvangstdatum"),
+}
+
+
+def _import_value(row: dict, field: str):
+    for alias in _IMPORT_FIELD_ALIASES[field]:
+        value = row.get(alias)
+        if value is not None and str(value).strip() != "":
+            return value
+    return None
+
+
+def _parse_import_date(value) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    raise BusinessRuleError("INVALID_IMPORT_DATE", f"Onbekende datum: {text}")
+
+
+def _parse_import_datetime(value) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time())
+    try:
+        return datetime.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise BusinessRuleError("INVALID_IMPORT_DATE", f"Onbekende datum/tijd: {value}") from exc
+
+
+def _incoming_row_from_mapping(row: dict) -> IncomingRow:
+    normalized = {
+        str(key).strip().lower().replace(" ", "_").replace("-", "_"): value
+        for key, value in row.items()
+        if key is not None
+    }
+    ingredient = _import_value(normalized, "ingredient")
+    unit = _import_value(normalized, "unit")
+    lot_code = _import_value(normalized, "lot_code")
+    quantity_value = _import_value(normalized, "quantity")
+    if not ingredient or not unit or not lot_code or quantity_value is None:
+        raise BusinessRuleError(
+            "INVALID_IMPORT_ROW",
+            "Elke regel vereist ingredient, unit, lot_code en quantity",
+        )
+    try:
+        quantity = Decimal(str(quantity_value).replace(",", "."))
+    except (InvalidOperation, ValueError) as exc:
+        raise BusinessRuleError("INVALID_IMPORT_QUANTITY", f"Ongeldige hoeveelheid: {quantity_value}") from exc
+    if quantity <= 0:
+        raise BusinessRuleError("INVALID_IMPORT_QUANTITY", "Hoeveelheid moet positief zijn")
+    return IncomingRow(
+        ingredient=str(ingredient).strip(),
+        category=str(_import_value(normalized, "category") or "RAW_MATERIAL").strip(),
+        unit=str(unit).strip(),
+        lot_code=str(lot_code).strip(),
+        quantity=quantity,
+        expiry_date=_parse_import_date(_import_value(normalized, "expiry_date")),
+        supplier=str(_import_value(normalized, "supplier")).strip() if _import_value(normalized, "supplier") else None,
+        delivery_note=str(_import_value(normalized, "delivery_note")).strip()
+        if _import_value(normalized, "delivery_note")
+        else None,
+        received_at=_parse_import_datetime(_import_value(normalized, "received_at")),
+    )
+
+
+def parse_incoming_file(filename: str, content: bytes) -> list[IncomingRow]:
+    suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    mappings = []
+    if suffix == "csv":
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise BusinessRuleError("INVALID_CSV", "CSV-bestand moet UTF-8 zijn") from exc
+        try:
+            dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;")
+        except csv.Error:
+            dialect = csv.excel
+        mappings = list(csv.DictReader(io.StringIO(text), dialect=dialect))
+    elif suffix in {"xlsx", "xlsm"}:
+        try:
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            sheet = workbook.active
+            values = sheet.iter_rows(values_only=True)
+            headers = next(values)
+            mappings = [dict(zip(headers, row)) for row in values]
+        except BusinessRuleError:
+            raise
+        except Exception as exc:
+            raise BusinessRuleError("INVALID_EXCEL", "Excel-bestand heeft geen geldige koprij of structuur") from exc
+    else:
+        raise BusinessRuleError("UNSUPPORTED_IMPORT", "Alleen CSV- en Excel-bestanden (.csv/.xlsx) worden ondersteund")
+    rows = [
+        _incoming_row_from_mapping(row)
+        for row in mappings
+        if any(value is not None and str(value).strip() != "" for value in row.values())
+    ]
+    if not rows:
+        raise BusinessRuleError("EMPTY_IMPORT", "Het bestand bevat geen importregels")
+    return rows
+
+
+def import_incoming_rows(db: Session, rows: list[IncomingRow], document: IncomingDocument | None = None) -> dict:
+    if not rows:
+        raise BusinessRuleError("EMPTY_IMPORT", "Geen importregels om te verwerken")
+    summary = {"ingredients_created": 0, "lots_created": 0, "lots_supplemented": 0}
+    try:
+        if document is not None:
+            db.add(document)
+            db.flush()
+        for raw_row in rows:
+            row = raw_row if isinstance(raw_row, IncomingRow) else IncomingRow.model_validate(raw_row)
+            ingredient = db.query(Ingredient).filter(Ingredient.name.ilike(row.ingredient)).first()
+            if ingredient is None:
+                ingredient = Ingredient(
+                    name=row.ingredient,
+                    category=row.category or "RAW_MATERIAL",
+                    unit=row.unit,
+                    min_stock=0,
+                )
+                db.add(ingredient)
+                db.flush()
+                summary["ingredients_created"] += 1
+            elif ingredient.unit.lower() != row.unit.lower():
+                raise BusinessRuleError(
+                    "UNIT_MISMATCH",
+                    f"Eenheid voor {ingredient.name} is {ingredient.unit}, niet {row.unit}",
+                )
+            supplier = None
+            if document is not None and document.supplier_id:
+                supplier = db.get(Supplier, document.supplier_id)
+            if row.supplier:
+                supplier = db.query(Supplier).filter(Supplier.name.ilike(row.supplier)).first()
+                if supplier is None:
+                    supplier = Supplier(name=row.supplier)
+                    db.add(supplier)
+                    db.flush()
+            lot = db.query(IngredientLot).filter_by(
+                ingredient_id=ingredient.id,
+                lot_code=row.lot_code,
+            ).first()
+            if lot is None:
+                lot = IngredientLot(
+                    ingredient_id=ingredient.id,
+                    supplier_id=supplier.id if supplier else None,
+                    incoming_document_id=document.id if document else None,
+                    lot_code=row.lot_code,
+                    expiry_date=row.expiry_date,
+                    status="ACTIVE",
+                )
+                db.add(lot)
+                db.flush()
+                summary["lots_created"] += 1
+                action = "RECEIPT"
+            else:
+                summary["lots_supplemented"] += 1
+                action = "SUPPLEMENT"
+            received_at = row.received_at or utc_now()
+            reference = row.delivery_note or (document.delivery_note_number if document else None) or f"LOT:{lot.lot_code}"
+            db.add(
+                Receipt(
+                    ingredient_lot_id=lot.id,
+                    incoming_document_id=document.id if document else None,
+                    received_at=received_at,
+                    quantity=row.quantity,
+                    unit=row.unit,
+                )
+            )
+            db.add(
+                StockMovement(
+                    type="RECEIPT",
+                    occurred_at=received_at,
+                    quantity=row.quantity,
+                    unit=row.unit,
+                    ingredient_lot_id=lot.id,
+                    reference=reference,
+                    created_by="incoming_import",
+                )
+            )
+            audit(
+                db,
+                "ingredient_lots",
+                lot.id,
+                action,
+                actor="incoming_import",
+                new_values={"quantity": str(row.quantity), "document_id": document.id if document else None},
+            )
+        db.commit()
+    except BusinessRuleError:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise BusinessRuleError("IMPORT_FAILED", "Import mislukt; controleer de regelgegevens") from exc
+    return summary
+
+
+def extract_incoming_document(document: IncomingDocument) -> list[IncomingRow]:
+    api_key = os.getenv("MISTRAL_API_KEY")
+    if not api_key:
+        raise BusinessRuleError(
+            "AI_NOT_CONFIGURED",
+            "Zet MISTRAL_API_KEY als environmentvariabele om AI-extractie te gebruiken",
+        )
+    if not document.file_data:
+        raise BusinessRuleError("EMPTY_DOCUMENT", "Het geüploade document is leeg")
+    if document.content_type == "application/pdf":
+        document_payload = {
+            "type": "document_url",
+            "document_url": f"data:application/pdf;base64,{base64.b64encode(document.file_data).decode('ascii')}",
+        }
+    elif document.content_type.startswith("image/"):
+        document_payload = {
+            "type": "image_url",
+            "image_url": f"data:{document.content_type};base64,{base64.b64encode(document.file_data).decode('ascii')}",
+        }
+    else:
+        raise BusinessRuleError("UNSUPPORTED_DOCUMENT", "AI-extractie ondersteunt PDF- en afbeeldingsbestanden")
+    import httpx
+
+    prompt = (
+        "Extract incoming brewery raw-material lines from this delivery document. "
+        "Return only a JSON object with an items array. Each item must contain "
+        "ingredient, category, unit, lot_code, quantity, expiry_date, supplier, "
+        "delivery_note and received_at. Use null for missing optional values and "
+        "ISO dates. Do not invent values."
+    )
+    try:
+        with httpx.Client(timeout=120) as client:
+            headers = {"Authorization": f"Bearer {api_key}"}
+            ocr_response = client.post(
+                "https://api.mistral.ai/v1/ocr",
+                headers=headers,
+                json={
+                    "model": os.getenv("MISTRAL_OCR_MODEL", "mistral-ocr-latest"),
+                    "document": document_payload,
+                },
+            )
+            ocr_response.raise_for_status()
+            ocr_payload = ocr_response.json()
+            pages = ocr_payload.get("pages", []) if isinstance(ocr_payload, dict) else []
+            if not isinstance(pages, list):
+                raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf een ongeldige OCR-response")
+            markdown = "\n\n".join(
+                page.get("markdown", "") for page in pages if isinstance(page, dict)
+            )
+            if not markdown.strip():
+                raise BusinessRuleError("AI_EXTRACTION_EMPTY", "Mistral AI gaf geen leesbare documenttekst")
+            chat_response = client.post(
+                "https://api.mistral.ai/v1/chat/completions",
+                headers=headers,
+                json={
+                    "model": os.getenv("MISTRAL_CHAT_MODEL", "mistral-small-latest"),
+                    "messages": [
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": markdown},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0,
+                },
+            )
+            chat_response.raise_for_status()
+            chat_payload = chat_response.json()
+    except BusinessRuleError:
+        raise
+    except httpx.HTTPError as exc:
+        raise BusinessRuleError("AI_REQUEST_FAILED", "Mistral AI kon het document niet lezen") from exc
+    except (ValueError, TypeError) as exc:
+        raise BusinessRuleError("AI_REQUEST_FAILED", "Mistral AI gaf een ongeldige response") from exc
+    try:
+        content = chat_payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf geen geldige extractie") from exc
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    if not isinstance(content, str):
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf geen geldige extractie")
+    try:
+        extracted = json.loads(content)
+        items = extracted["items"]
+        if not isinstance(items, list) or not items:
+            raise ValueError("items is leeg")
+        return [IncomingRow.model_validate(item) for item in items]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI extractie heeft een ongeldig formaat") from exc
 
 
 def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:

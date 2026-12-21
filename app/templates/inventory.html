@@ -26,9 +26,9 @@
 </form>
 <h2>Lots en voorraad</h2>
 <table>
-  <thead><tr><th>Lot</th><th>Ingrediënt</th><th>Saldo</th><th>Eenheid</th><th>Houdbaarheid</th></tr></thead>
+  <thead><tr><th>Lot</th><th>Ingrediënt</th><th>Saldo</th><th>Eenheid</th><th>Houdbaarheid</th><th>Bron document</th></tr></thead>
   <tbody>
-  {% for row in lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.ingredient.name if row.ingredient else '' }}</td><td>{{ row.balance }}</td><td>{{ row.unit }}</td><td>{{ row.lot.expiry_date or '' }}</td></tr>{% endfor %}
+  {% for row in lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.ingredient.name if row.ingredient else '' }}</td><td>{{ row.balance }}</td><td>{{ row.unit }}</td><td>{{ row.lot.expiry_date or '' }}</td><td>{% if row.lot.incoming_document_id %}<a href="/incoming/{{ row.lot.incoming_document_id }}">Document {{ row.lot.incoming_document_id }}</a>{% else %}—{% endif %}</td></tr>{% endfor %}
   </tbody>
 </table>
 {% endblock %}
