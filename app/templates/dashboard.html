@@ -1,21 +1,47 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Brouwerij Stock</h1>
-<p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding.</p>
-<div class="cards">
-  <div class="card"><strong>Batches</strong><br>{{ batch_count }}<br><a href="/batches">Beheren</a></div>
-  <div class="card"><strong>Grondstoflots</strong><br>{{ ingredient_lot_count }}<br><a href="/inventory">Beheren</a></div>
-  <div class="card"><strong>Eindproductlots</strong><br>{{ finished_lot_count }}<br><a href="/finished-goods">Beheren</a></div>
+<p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding op één plek.</p>
+<div class="page-actions">
+  <a class="button" href="/incoming">Inkomende grondstof registreren</a>
+  <a class="button" href="/reports/all">Alle accijnsrapporten openen</a>
 </div>
-<h2>Alle modules</h2>
-<p>
-  <a href="/fermenters">Gistvaten</a> ·
-  <a href="/reports">Rapporten</a> ·
-  <a href="/traceability">Traceerbaarheid</a> ·
-  <a href="/shipments">Leveringen</a> ·
-  <a href="/configuration">Configuratie</a>
-</p>
-<form method="post" action="/ui/seed">
-  <button type="submit">Demogegevens laden</button>
-</form>
+<div class="cards">
+  <div class="card">
+    <strong>Batches</strong>
+    <span class="metric">{{ batch_count }}</span>
+    <p class="muted">Brouwsels en volledige traceerbaarheid.</p>
+    <a href="/batches">Batches beheren</a>
+  </div>
+  <div class="card">
+    <strong>Grondstoflots</strong>
+    <span class="metric">{{ ingredient_lot_count }}</span>
+    <p class="muted">Ontvangsten, loten en brondocumenten.</p>
+    <a href="/inventory">Grondstoffen beheren</a>
+  </div>
+  <div class="card">
+    <strong>Eindproductlots</strong>
+    <span class="metric">{{ finished_lot_count }}</span>
+    <p class="muted">Verpakkingen, uitslag en AC4-voorbereiding.</p>
+    <a href="/finished-goods">Eindproducten beheren</a>
+  </div>
+</div>
+<section>
+  <h2>Alle modules</h2>
+  <div class="cards">
+    <div class="card"><strong>Gistvaten</strong><p class="muted">Capaciteit, verplaatsingen en WIP-verliezen.</p><a href="/fermenters">Openen</a></div>
+    <div class="card"><strong>Basislijsten</strong><p class="muted">Receptuur en graden Plato per biotype.</p><a href="/basislijsten">Openen</a></div>
+    <div class="card"><strong>Rapporten</strong><p class="muted">Werkregister, voorraadfiches en accijnsrapporten.</p><a href="/reports">Openen</a></div>
+    <div class="card"><strong>Traceerbaarheid</strong><p class="muted">Volg grondstoffen tot eindproduct en omgekeerd.</p><a href="/traceability">Openen</a></div>
+    <div class="card"><strong>Leveringen</strong><p class="muted">Klanten, leveringen en eindproductloten.</p><a href="/shipments">Openen</a></div>
+    <div class="card"><strong>Configuratie</strong><p class="muted">Tarieven, verpakkingen en Plato-categorieën.</p><a href="/configuration">Openen</a></div>
+  </div>
+</section>
+<section>
+  <h2>Demogegevens</h2>
+  <p class="muted">Laad een complete set voorbeeldgegevens om de schermen uit te proberen.</p>
+  <form method="post" action="/ui/seed">
+    <button type="submit">Demogegevens laden</button>
+  </form>
+</section>
 {% endblock %}

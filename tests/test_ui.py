@@ -28,6 +28,13 @@ def test_seed_and_ui_pages(db, client):
     assert "DEMO-001" in response.text
 
 
+def test_ui_stylesheet_is_served(client):
+    response = client.get("/static/styles.css")
+    assert response.status_code == 200
+    assert "--font-display" in response.text
+    assert "@media (max-width: 800px)" in response.text
+
+
 def test_ui_ingredient_and_lot_forms(db, client):
     response = client.post(
         "/ui/ingredients",

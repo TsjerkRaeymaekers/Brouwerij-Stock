@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -59,6 +60,11 @@ from app.services import BusinessRuleError
 from app.ui import router as ui_router
 
 app = FastAPI(title=settings.app_name)
+app.mount(
+    "/static",
+    StaticFiles(directory=str(Path(__file__).parent / "static")),
+    name="static",
+)
 app.include_router(ui_router)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 

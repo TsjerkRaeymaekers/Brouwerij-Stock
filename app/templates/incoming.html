@@ -22,7 +22,7 @@
     <select name="supplier_id"><option value="">—</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
   </label>
   <label>Leveringsbonnummer <input name="delivery_note_number"></label>
-  <label><input name="use_ai" type="checkbox" value="true" style="width:auto"> Laat Mistral AI het document lezen</label>
+  <label><input name="use_ai" type="checkbox" value="true"> Laat Mistral AI het document lezen</label>
   <button type="submit">Upload en verwerking starten</button>
 </form>
 <form method="post" action="/ui/incoming/import-file" enctype="multipart/form-data">
