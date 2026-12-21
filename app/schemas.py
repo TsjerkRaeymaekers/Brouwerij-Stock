@@ -1,0 +1,187 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, field_validator
+
+
+class BaseSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def empty_strings_to_none(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+
+class BreweryCreate(BaseSchema):
+    name: str
+    enterprise_number: str | None = None
+    address: str | None = None
+    annual_production_hl: Decimal = Decimal("0")
+    independent_small_brewery: bool = False
+
+
+class TaxWarehouseCreate(BaseSchema):
+    brewery_id: int
+    permit_number: str
+    status: str = "ACTIVE"
+    valid_from: date
+    valid_to: date | None = None
+
+
+class FermenterCreate(BaseSchema):
+    tax_warehouse_id: int
+    name: str
+    capacity_l: Decimal
+    headspace_percent: Decimal = Decimal("30")
+    serial_number: str | None = None
+
+
+class IngredientCreate(BaseSchema):
+    name: str
+    category: str
+    unit: str
+    min_stock: Decimal = Decimal("0")
+
+
+class BeerTypeCreate(BaseSchema):
+    name: str
+    description: str | None = None
+    plato: Decimal | None = None
+    brewing_yield: Decimal | None = None
+
+
+class BasislijstVersionCreate(BaseSchema):
+    beer_type_id: int
+    version_number: str
+    status: str = "DRAFT"
+    effective_from: date
+    effective_to: date | None = None
+    submitted_at: datetime | None = None
+    document_reference: str | None = None
+
+
+class BasislijstLineCreate(BaseSchema):
+    basislijst_version_id: int
+    ingredient_id: int
+    quantity_per_hl: Decimal
+    unit: str
+    post_fermentation: bool = False
+
+
+class PackagingTypeCreate(BaseSchema):
+    name: str
+    unit_volume_l: Decimal
+    individual_packaging: bool = True
+    reusable: bool = False
+
+
+class ExciseRateVersionCreate(BaseSchema):
+    effective_from: date
+    effective_to: date | None = None
+    rate_type: str = "STANDARD"
+    production_max_hl: Decimal | None = None
+    ordinary_rate: Decimal | None = None
+    special_rate: Decimal | None = None
+    total_rate: Decimal | None = None
+    source_reference: str | None = None
+
+
+class PlatoCategoryCreate(BaseSchema):
+    min_plato: Decimal
+    max_plato: Decimal
+    category_plato: Decimal
+    effective_from: date
+    effective_to: date | None = None
+
+
+class PackagingRuleCreate(BaseSchema):
+    packaging_type_id: int
+    rule_type: str = "STANDARD"
+    rate_eur_per_hl: Decimal
+    recognition_required: bool = False
+    effective_from: date
+    effective_to: date | None = None
+
+
+class IngredientLotCreate(BaseSchema):
+    ingredient_id: int
+    supplier_id: int | None = None
+    lot_code: str
+    expiry_date: date | None = None
+    quantity: Decimal
+    unit: str
+    received_at: datetime | None = None
+    invoice_line_id: int | None = None
+
+
+class BatchCreate(BaseSchema):
+    batch_number: str
+    beer_type_id: int
+    basislijst_version_id: int
+    fermenter_id: int
+    planned_volume_hl: Decimal
+    production_date: date
+
+
+class FermenterTransferCreate(BaseSchema):
+    batch_id: int | None = None
+    type: str
+    from_fermenter_id: int | None = None
+    to_fermenter_id: int | None = None
+    volume_l: Decimal
+    occurred_at: datetime | None = None
+    finished_good_lot_id: int | None = None
+    reference: str | None = None
+
+
+class FinishedGoodLotCreate(BaseSchema):
+    batch_id: int
+    packaging_type_id: int
+    lot_code: str
+    quantity: int
+    recognition_reference: str | None = None
+
+
+class ReleaseCreate(BaseSchema):
+    finished_good_lot_id: int
+    release_date: date
+    quantity: int
+    destination_country: str = "BE"
+    plato: Decimal | None = None
+
+
+class WipLossCreate(BaseSchema):
+    batch_id: int | None = None
+    fermenter_id: int
+    quantity_l: Decimal
+    reason: str
+    reported_by: str
+    occurred_at: datetime | None = None
+    authority_notified_at: datetime | None = None
+    authority_reference: str | None = None
+
+
+class SettingUpdate(BaseSchema):
+    value: Decimal
+    updated_by: str | None = None
+
+
+class CustomerCreate(BaseSchema):
+    name: str
+    address: str | None = None
+
+
+class ShipmentLineCreate(BaseSchema):
+    finished_good_lot_id: int
+    quantity: int
+    unit: str = "pcs"
+
+
+class ShipmentCreate(BaseSchema):
+    customer_id: int
+    shipment_date: date
+    reference: str | None = None
+    lines: list[ShipmentLineCreate]

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Brouwerij Stock</h1>
+<p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding.</p>
+<div class="cards">
+  <div class="card"><strong>Batches</strong><br>{{ batch_count }}</div>
+  <div class="card"><strong>Grondstoflots</strong><br>{{ ingredient_lot_count }}</div>
+  <div class="card"><strong>Eindproductlots</strong><br>{{ finished_lot_count }}</div>
+  <div class="card"><strong>Overfill factor</strong><br>{{ overfill_percent }}%</div>
+</div>
+<p><a href="/batches">Ga naar batchbeheer</a> · <a href="/settings">Pas settings aan</a></p>
+{% endblock %}

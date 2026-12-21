@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Batches · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Batches</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/ui/batches">
+  <h2>Nieuwe batch</h2>
+  <label>Batchnummer <input name="batch_number" required></label>
+  <label>Biertype
+    <select name="beer_type_id" required>
+      {% for beer_type in beer_types %}<option value="{{ beer_type.id }}">{{ beer_type.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Basislijstversie
+    <select name="basislijst_version_id" required>
+      {% for version in versions %}<option value="{{ version.id }}">{{ version.version_number }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Gistvat
+    <select name="fermenter_id" required>
+      {% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }} ({{ fermenter.capacity_l }} l)</option>{% endfor %}
+    </select>
+  </label>
+  <label>Gepland volume (hl) <input name="planned_volume_hl" type="number" step="0.001" required></label>
+  <label>Productiedatum <input name="production_date" type="date" required></label>
+  <button type="submit">Batch aanmaken</button>
+</form>
+<h2>Bestaande batches</h2>
+<table>
+  <thead><tr><th>Batch</th><th>Volume hl</th><th>Status</th><th>Productiedatum</th></tr></thead>
+  <tbody>
+  {% for batch in batches %}<tr><td>{{ batch.batch_number }}</td><td>{{ batch.planned_volume_hl }}</td><td>{{ batch.status }}</td><td>{{ batch.production_date }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}
