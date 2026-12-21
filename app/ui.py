@@ -192,7 +192,20 @@ def all_reports_context(db: Session):
 def basislijst_context(db: Session, version_id: int | None):
     versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id).all()
     selected = db.get(BasislijstVersion, version_id) if version_id else (versions[0] if versions else None)
-    return {"versions": versions, "selected": selected}
+    return {
+        "version_rows": [
+            {"version": version, "beer_type": db.get(BeerType, version.beer_type_id)}
+            for version in versions
+        ],
+        "selected": selected,
+        "beer_type": db.get(BeerType, selected.beer_type_id) if selected else None,
+        "selected_lines": [
+            {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
+            for line in selected.lines
+        ]
+        if selected
+        else [],
+    }
 
 
 def ac4_context(db: Session, declaration_id: int | None):

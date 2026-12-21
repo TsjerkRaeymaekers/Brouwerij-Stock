@@ -111,8 +111,15 @@ def test_basislijst_forms_and_report_pages(db, client):
     )
     assert response.status_code == 303, response.text
     assert db.query(BasislijstLine).count() == 1
-    assert client.get("/basislijsten").status_code == 200
-    assert client.get(f"/reports/basislijst?version_id={version.id}").status_code == 200
+    manage_page = client.get("/basislijsten")
+    assert manage_page.status_code == 200
+    assert "biertype" in manage_page.text
+    report = client.get(f"/reports/basislijst?version_id={version.id}")
+    assert report.status_code == 200
+    assert "Testbier" in report.text
+    assert "Testmout" in report.text
+    assert "12.5" in report.text
+    assert "Biotype" not in report.text
 
 
 def test_ai_upload_without_api_key_is_reviewable_error(db, client, monkeypatch):

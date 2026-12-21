@@ -3,21 +3,29 @@
 {% block content %}
 <h1>Basislijst rapport</h1>
 <form method="get" action="/reports/basislijst">
-  <label>Basislijstversie
+  <label>Bier en basislijstversie
     <select name="version_id">
-      {% for version in versions %}<option value="{{ version.id }}" {{ 'selected' if selected and selected.id == version.id else '' }}>{{ version.version_number }} — {{ version.status }}</option>{% endfor %}
+      {% for row in version_rows %}<option value="{{ row.version.id }}" {{ 'selected' if selected and selected.id == row.version.id else '' }}>{{ row.beer_type.name if row.beer_type else 'Onbekend biertype' }} — {{ row.version.version_number }} — {{ row.version.status }}</option>{% endfor %}
     </select>
   </label>
   <button type="submit">Toon</button>
 </form>
 {% if selected %}
-<h2>{{ selected.version_number }} — {{ selected.status }}</h2>
-<p>Geldig vanaf {{ selected.effective_from }} {{ selected.document_reference or '' }}</p>
-<table>
-  <thead><tr><th>Ingrediënt ID</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
-  <tbody>
-  {% for line in selected.lines %}<tr><td>{{ line.ingredient_id }}</td><td>{{ line.quantity_per_hl }}</td><td>{{ line.unit }}</td><td>{{ line.post_fermentation }}</td></tr>{% endfor %}
-  </tbody>
-</table>
+<section>
+  <h2>{{ beer_type.name if beer_type else 'Biernaam ontbreekt' }}</h2>
+  <p>
+    <strong>Biertype:</strong> {{ beer_type.name if beer_type else '—' }}<br>
+    <strong>Basislijstversie:</strong> {{ selected.version_number }} · <strong>Status:</strong> {{ selected.status }}<br>
+    <strong>Graden Plato:</strong> {{ beer_type.plato if beer_type and beer_type.plato is not none else '—' }} · <strong>Geldig vanaf:</strong> {{ selected.effective_from }}
+    {% if selected.effective_to %} · <strong>Tot:</strong> {{ selected.effective_to }}{% endif %}
+    {% if selected.document_reference %} · <strong>Document:</strong> {{ selected.document_reference }}{% endif %}
+  </p>
+  <table>
+    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
+    <tbody>
+    {% for row in selected_lines %}<tr><td>{{ row.ingredient.name if row.ingredient else row.line.ingredient_id }}</td><td>{{ row.line.quantity_per_hl }}</td><td>{{ row.line.unit }}</td><td>{{ 'Ja' if row.line.post_fermentation else 'Nee' }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
 {% else %}<p>Geen basislijst beschikbaar.</p>{% endif %}
 {% endblock %}
