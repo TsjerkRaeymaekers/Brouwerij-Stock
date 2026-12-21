@@ -1,5 +1,6 @@
 import io
 import json
+from datetime import date
 from decimal import Decimal
 
 import httpx
@@ -236,3 +237,64 @@ def test_beer_name_api_accepts_new_and_legacy_identifiers(client):
     ]:
         response = client.post("/api/v1/basislijst-versions", json=payload)
         assert response.status_code == 201, response.text
+
+
+def test_new_active_basislijst_deactivates_previous(db, client):
+    beer = Beer(name="Versiebier")
+    db.add(beer)
+    db.commit()
+    for version_number in ("V1", "V2"):
+        response = client.post(
+            "/ui/basislijst-versions",
+            data={
+                "beer_id": str(beer.id),
+                "version_number": version_number,
+                "status": "ACTIVE",
+                "effective_from": "2026-01-01",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303, response.text
+    first = db.query(BasislijstVersion).filter_by(beer_id=beer.id, version_number="V1").one()
+    second = db.query(BasislijstVersion).filter_by(beer_id=beer.id, version_number="V2").one()
+    db.refresh(first)
+    db.refresh(second)
+    assert first.status == "INACTIVE"
+    assert second.status == "ACTIVE"
+
+
+def test_bulk_basislijst_lines_save_together(db, client):
+    beer = Beer(name="Bulkbier")
+    db.add(beer)
+    db.flush()
+    version = BasislijstVersion(
+        beer_id=beer.id,
+        version_number="V1",
+        status="ACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    db.add(version)
+    db.flush()
+    mout = Ingredient(name="Bulk Mout", category="mout", unit="kg", min_stock=0)
+    hop = Ingredient(name="Bulk Hop", category="hop", unit="kg", min_stock=0)
+    db.add_all([mout, hop])
+    db.commit()
+    response = client.post(
+        "/ui/basislijst-lines/bulk",
+        data={
+            "basislijst_version_id": str(version.id),
+            "ingredient_id_0": str(mout.id),
+            "quantity_per_hl_0": "100",
+            "unit_0": "kg",
+            "ingredient_id_1": str(hop.id),
+            "quantity_per_hl_1": "0.2",
+            "unit_1": "kg",
+            "post_fermentation_1": "true",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    lines = db.query(BasislijstLine).filter_by(basislijst_version_id=version.id).all()
+    assert len(lines) == 2
+    assert {line.ingredient_id for line in lines} == {mout.id, hop.id}
+    assert any(line.post_fermentation for line in lines)

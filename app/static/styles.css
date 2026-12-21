@@ -423,6 +423,22 @@ tbody tr:hover {
   background: var(--color-accent-soft);
 }
 
+.table-scroll {
+  margin: 1rem 0;
+  overflow-x: auto;
+}
+
+.form-table {
+  min-width: 720px;
+  margin: 0;
+  box-shadow: none;
+}
+
+.form-table th,
+.form-table td {
+  padding: 0.55rem;
+}
+
 .message,
 .error {
   margin: 1rem 0;

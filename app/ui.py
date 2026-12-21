@@ -13,7 +13,6 @@ from app import services
 from app.database import get_db
 from app.models import (
     Beer,
-    BasislijstLine,
     BasislijstVersion,
     Batch,
     BrewDeclaration,
@@ -63,6 +62,7 @@ from app.services import BusinessRuleError
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+BULK_BASISLIJST_ROWS = 6
 
 
 def create_record(db: Session, model, payload):
@@ -150,6 +150,7 @@ def basislijst_manage_context(db: Session):
         "beers": db.query(Beer).order_by(Beer.name).all(),
         "versions": versions,
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
+        "bulk_rows": range(BULK_BASISLIJST_ROWS),
         "version_rows": [
             {
                 "version": version,
@@ -695,9 +696,8 @@ def create_basislijst_version_ui(
     selected_beer_id = beer_id or beer_type_id
     if selected_beer_id is None:
         raise BusinessRuleError("BEER_REQUIRED", "Naam bier is verplicht")
-    create_record(
+    services.create_basislijst_version(
         db,
-        BasislijstVersion,
         BasislijstVersionCreate(
             beer_id=selected_beer_id,
             version_number=version_number,
@@ -719,17 +719,62 @@ def create_basislijst_line_ui(
     post_fermentation: bool = Form(False),
     db: Session = Depends(get_db),
 ):
-    create_record(
+    services.create_basislijst_lines(
         db,
-        BasislijstLine,
-        BasislijstLineCreate(
-            basislijst_version_id=basislijst_version_id,
-            ingredient_id=ingredient_id,
-            quantity_per_hl=quantity_per_hl,
-            unit=unit,
-            post_fermentation=post_fermentation,
-        ),
+        [
+            BasislijstLineCreate(
+                basislijst_version_id=basislijst_version_id,
+                ingredient_id=ingredient_id,
+                quantity_per_hl=quantity_per_hl,
+                unit=unit,
+                post_fermentation=post_fermentation,
+            )
+        ],
     )
+    return RedirectResponse(url="/basislijsten", status_code=303)
+
+
+def bulk_basislijst_payloads(form, basislijst_version_id: int) -> list[BasislijstLineCreate]:
+    payloads = []
+    for index in range(BULK_BASISLIJST_ROWS):
+        ingredient_id = form.get(f"ingredient_id_{index}")
+        quantity = form.get(f"quantity_per_hl_{index}")
+        if not ingredient_id and not quantity:
+            continue
+        if not ingredient_id or not quantity:
+            raise BusinessRuleError(
+                "INVALID_BASISLIJST_LINE",
+                f"Vul grondstof en hoeveelheid voor rij {index + 1} in",
+            )
+        try:
+            payloads.append(
+                BasislijstLineCreate(
+                    basislijst_version_id=basislijst_version_id,
+                    ingredient_id=int(ingredient_id),
+                    quantity_per_hl=quantity,
+                    unit=str(form.get(f"unit_{index}") or "kg"),
+                    post_fermentation=form.get(f"post_fermentation_{index}") in {"true", "on", "1"},
+                )
+            )
+        except ValueError as exc:
+            raise BusinessRuleError(
+                "INVALID_BASISLIJST_LINE",
+                f"Controleer de gegevens in rij {index + 1}",
+            ) from exc
+    return payloads
+
+
+@router.post("/ui/basislijst-lines/bulk", include_in_schema=False)
+async def create_basislijst_lines_bulk_ui(
+    request: Request,
+    basislijst_version_id: int = Form(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        payloads = bulk_basislijst_payloads(await request.form(), basislijst_version_id)
+        services.create_basislijst_lines(db, payloads)
+    except BusinessRuleError as exc:
+        return error_page("basislijsten.html", request, db, exc, basislijst_manage_context)
     return RedirectResponse(url="/basislijsten", status_code=303)
 
 

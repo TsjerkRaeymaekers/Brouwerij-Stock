@@ -19,25 +19,36 @@
   </label>
   <label>Versie <input name="version_number" required></label>
   <label>Status
-    <select name="status"><option value="DRAFT">Concept</option><option value="ACTIVE">Actief</option><option value="APPROVED">Goedgekeurd</option></select>
+    <select name="status"><option value="DRAFT">Concept</option><option value="ACTIVE">Actief</option><option value="APPROVED">Goedgekeurd</option><option value="INACTIVE">Inactief</option></select>
   </label>
+  <p class="muted">Bij Actief of Goedgekeurd wordt de vorige actieve versie van dezelfde biernaam automatisch inactief.</p>
   <label>Van kracht vanaf <input name="effective_from" type="date" required></label>
   <label>Van kracht tot <input name="effective_to" type="date"></label>
   <label>Documentreferentie <input name="document_reference"></label>
   <button type="submit">Basislijst aanmaken</button>
 </form>
-<form method="post" action="/ui/basislijst-lines">
-  <h2>Receptuurregel toevoegen</h2>
+<form method="post" action="/ui/basislijst-lines/bulk">
+  <h2>Receptuurregels toevoegen</h2>
   <label>Basislijstversie
     <select name="basislijst_version_id" required>{% for row in version_rows %}<option value="{{ row.version.id }}">{{ row.beer.name }} — {{ row.version.version_number }}</option>{% endfor %}</select>
   </label>
-  <label>Grondstof
-    <select name="ingredient_id" required>{% for ingredient in ingredients %}<option value="{{ ingredient.id }}">{{ ingredient.name }}</option>{% endfor %}</select>
-  </label>
-  <label>Hoeveelheid per hl <input name="quantity_per_hl" type="number" step="0.000001" required></label>
-  <label>Eenheid <input name="unit" value="kg" required></label>
-  <label><input name="post_fermentation" type="checkbox" value="true"> Toevoeging na gisting</label>
-  <button type="submit">Regel opslaan</button>
+  <p class="muted">Vul de grondstoffen in de tabel in. Lege rijen worden overgeslagen; alle ingevulde regels worden in één keer opgeslagen.</p>
+  <div class="table-scroll">
+    <table class="form-table">
+      <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
+      <tbody>
+      {% for index in bulk_rows %}
+        <tr>
+          <td><select name="ingredient_id_{{ index }}" aria-label="Grondstof rij {{ index + 1 }}"><option value="">— leeg —</option>{% for ingredient in ingredients %}<option value="{{ ingredient.id }}">{{ ingredient.name }}</option>{% endfor %}</select></td>
+          <td><input name="quantity_per_hl_{{ index }}" type="number" min="0.000001" step="0.000001" aria-label="Hoeveelheid rij {{ index + 1 }}"></td>
+          <td><input name="unit_{{ index }}" value="kg" aria-label="Eenheid rij {{ index + 1 }}"></td>
+          <td><input name="post_fermentation_{{ index }}" type="checkbox" value="true" aria-label="Toevoeging na gisting rij {{ index + 1 }}"></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <button type="submit">Regels opslaan</button>
 </form>
 <h2>Bestaande basislijsten</h2>
 {% for row in version_rows %}

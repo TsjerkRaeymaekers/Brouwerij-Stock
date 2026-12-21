@@ -27,7 +27,7 @@ python -m app.seed
 De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindproducten en AC4, rapporten, traceerbaarheid, leveringen en wettelijke configuratie.
 
 - `/incoming`: upload leveringsbonnen, facturen en foto's voor optionele Mistral OCR-extractie, of importeer CSV/XLSX. Geëxtraheerde regels worden eerst getoond ter controle voordat receipts en voorraadbewegingen worden aangemaakt.
-- `/basislijsten`: beheer biernamen, basislijstversies en receptuurregels per hectoliter.
+- `/basislijsten`: beheer biernamen, basislijstversies en receptuurregels per hectoliter. Meerdere grondstoffen kunnen in één tabel worden opgeslagen. Bij een nieuwe actieve of goedgekeurde versie wordt de vorige actieve versie van dezelfde biernaam automatisch inactief.
 - `/reports/all`: geconsolideerde, printbare accijnsrapporten voor brouwersgegevens, basislijsten, brouwaangifte, voorraadfiches, werkregister, verliezen en AC4.
 
 CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantity`. Optionele kolommen zijn `category`, `expiry_date`, `supplier`, `delivery_note` en `received_at`; een voorbeeld is beschikbaar via `/incoming/template.csv`.

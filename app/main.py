@@ -125,7 +125,11 @@ def create_beer(payload: BeerCreate, db: Session = Depends(get_db)):
     return persist(db, Beer, payload)
 
 
-register_create_route("/api/v1/basislijst-versions", BasislijstVersion, BasislijstVersionCreate)
+@app.post("/api/v1/basislijst-versions", status_code=201)
+def create_basislijst_version_api(payload: BasislijstVersionCreate, db: Session = Depends(get_db)):
+    return model_dict(services.create_basislijst_version(db, payload))
+
+
 register_create_route("/api/v1/basislijst-lines", BasislijstLine, BasislijstLineCreate)
 register_create_route("/api/v1/packaging-types", PackagingType, PackagingTypeCreate)
 register_create_route("/api/v1/excise-rate-versions", ExciseRateVersion, ExciseRateVersionCreate)

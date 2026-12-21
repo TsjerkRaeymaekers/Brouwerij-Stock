@@ -13,6 +13,7 @@ from app.config import settings
 from app.models import (
     AppSetting,
     AuditEvent,
+    BasislijstLine,
     BasislijstVersion,
     Batch,
     Brewery,
@@ -41,6 +42,8 @@ from app.models import (
     TaxWarehouse,
 )
 from app.schemas import (
+    BasislijstLineCreate,
+    BasislijstVersionCreate,
     BatchCreate,
     FermenterTransferCreate,
     FinishedGoodLotCreate,
@@ -518,6 +521,62 @@ def extract_incoming_document(document: IncomingDocument) -> list[IncomingRow]:
         return [IncomingRow.model_validate(item) for item in items]
     except (ValueError, KeyError, TypeError) as exc:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI extractie heeft een ongeldig formaat") from exc
+
+
+_ACTIVE_BASISLIJST_STATUSES = {"ACTIVE", "APPROVED"}
+
+
+def create_basislijst_version(db: Session, payload: BasislijstVersionCreate) -> BasislijstVersion:
+    version = BasislijstVersion(**payload.model_dump())
+    try:
+        db.add(version)
+        db.flush()
+        if version.status in _ACTIVE_BASISLIJST_STATUSES:
+            db.query(BasislijstVersion).filter(
+                BasislijstVersion.beer_id == version.beer_id,
+                BasislijstVersion.id != version.id,
+                BasislijstVersion.status.in_(_ACTIVE_BASISLIJST_STATUSES),
+            ).update(
+                {BasislijstVersion.status: "INACTIVE"},
+                synchronize_session=False,
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(version)
+    return version
+
+
+def create_basislijst_lines(db: Session, payloads: list[BasislijstLineCreate]) -> list[BasislijstLine]:
+    if not payloads:
+        raise BusinessRuleError("EMPTY_BASISLIJST", "Vul minstens één receptuurregel in")
+    version_ids = {payload.basislijst_version_id for payload in payloads}
+    if len(version_ids) != 1:
+        raise BusinessRuleError("BASISLIJST_MISMATCH", "Alle regels moeten bij dezelfde basislijstversie horen")
+    version_id = version_ids.pop()
+    if db.get(BasislijstVersion, version_id) is None:
+        raise BusinessRuleError("BASISLIJST_NOT_FOUND", "Basislijstversie bestaat niet")
+    lines = []
+    try:
+        for payload in payloads:
+            if dec(payload.quantity_per_hl) <= 0:
+                raise BusinessRuleError("INVALID_QUANTITY", "Hoeveelheid per hl moet positief zijn")
+            if db.get(Ingredient, payload.ingredient_id) is None:
+                raise BusinessRuleError("INGREDIENT_NOT_FOUND", "Grondstof bestaat niet")
+            line = BasislijstLine(**payload.model_dump())
+            db.add(line)
+            lines.append(line)
+        db.commit()
+    except BusinessRuleError:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise BusinessRuleError("BASISLIJST_SAVE_FAILED", "Receptuurregels konden niet worden opgeslagen") from exc
+    for line in lines:
+        db.refresh(line)
+    return lines
 
 
 def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
