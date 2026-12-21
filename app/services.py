@@ -531,8 +531,8 @@ def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
     if warehouse is None or warehouse.status != "ACTIVE":
         raise BusinessRuleError("TAX_WAREHOUSE_INACTIVE", "Commercial production requires an active tax warehouse")
     version = db.get(BasislijstVersion, payload.basislijst_version_id)
-    if version is None or version.beer_type_id != payload.beer_type_id:
-        raise BusinessRuleError("BASISLIJST_MISMATCH", "Basislijst does not match the beer type")
+    if version is None or version.beer_id != payload.beer_id:
+        raise BusinessRuleError("BASISLIJST_MISMATCH", "Basislijst does not match the beer name")
     if version.status not in {"ACTIVE", "APPROVED"}:
         raise BusinessRuleError("BASISLIJST_NOT_ACTIVE", "Basislijst version must be active")
     if db.query(Batch).filter_by(batch_number=payload.batch_number).first():
@@ -541,7 +541,7 @@ def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
     try:
         batch = Batch(
             batch_number=payload.batch_number,
-            beer_type_id=payload.beer_type_id,
+            beer_id=payload.beer_id,
             basislijst_version_id=payload.basislijst_version_id,
             fermenter_id=payload.fermenter_id,
             planned_volume_hl=planned_hl,

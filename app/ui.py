@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app import services
 from app.database import get_db
 from app.models import (
-    BeerType,
+    Beer,
     BasislijstLine,
     BasislijstVersion,
     Batch,
@@ -40,7 +40,7 @@ from app.models import (
     TaxWarehouse,
 )
 from app.schemas import (
-    BeerTypeCreate,
+    BeerCreate,
     BasislijstLineCreate,
     BasislijstVersionCreate,
     CustomerCreate,
@@ -147,13 +147,13 @@ def reports_context(db: Session):
 def basislijst_manage_context(db: Session):
     versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id.desc()).all()
     return {
-        "beer_types": db.query(BeerType).order_by(BeerType.name).all(),
+        "beers": db.query(Beer).order_by(Beer.name).all(),
         "versions": versions,
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
         "version_rows": [
             {
                 "version": version,
-                "beer_type": db.get(BeerType, version.beer_type_id),
+                "beer": db.get(Beer, version.beer_id),
                 "lines": [
                     {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
                     for line in version.lines
@@ -184,7 +184,7 @@ def all_reports_context(db: Session):
         "lots": db.query(IngredientLot).order_by(IngredientLot.id.desc()).all(),
         "ingredients": basislijst["ingredients"],
         "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
-        "beer_types": basislijst["beer_types"],
+        "beers": basislijst["beers"],
         "breweries": db.query(Brewery).order_by(Brewery.id).all(),
     }
 
@@ -194,11 +194,11 @@ def basislijst_context(db: Session, version_id: int | None):
     selected = db.get(BasislijstVersion, version_id) if version_id else (versions[0] if versions else None)
     return {
         "version_rows": [
-            {"version": version, "beer_type": db.get(BeerType, version.beer_type_id)}
+            {"version": version, "beer": db.get(Beer, version.beer_id)}
             for version in versions
         ],
         "selected": selected,
-        "beer_type": db.get(BeerType, selected.beer_type_id) if selected else None,
+        "beer": db.get(Beer, selected.beer_id) if selected else None,
         "selected_lines": [
             {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
             for line in selected.lines
@@ -664,8 +664,9 @@ def basislijsten_page(request: Request, db: Session = Depends(get_db), error: st
     )
 
 
+@router.post("/ui/beers", include_in_schema=False)
 @router.post("/ui/beer-types", include_in_schema=False)
-def create_beer_type_ui(
+def create_beer_ui(
     name: str = Form(...),
     description: str | None = Form(None),
     plato: Decimal | None = Form(None),
@@ -674,15 +675,16 @@ def create_beer_type_ui(
 ):
     create_record(
         db,
-        BeerType,
-        BeerTypeCreate(name=name, description=description, plato=plato, brewing_yield=brewing_yield),
+        Beer,
+        BeerCreate(name=name, description=description, plato=plato, brewing_yield=brewing_yield),
     )
     return RedirectResponse(url="/basislijsten", status_code=303)
 
 
 @router.post("/ui/basislijst-versions", include_in_schema=False)
 def create_basislijst_version_ui(
-    beer_type_id: int = Form(...),
+    beer_id: int | None = Form(None),
+    beer_type_id: int | None = Form(None),
     version_number: str = Form(...),
     status: str = Form("DRAFT"),
     effective_from: date = Form(...),
@@ -690,11 +692,14 @@ def create_basislijst_version_ui(
     document_reference: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
+    selected_beer_id = beer_id or beer_type_id
+    if selected_beer_id is None:
+        raise BusinessRuleError("BEER_REQUIRED", "Naam bier is verplicht")
     create_record(
         db,
         BasislijstVersion,
         BasislijstVersionCreate(
-            beer_type_id=beer_type_id,
+            beer_id=selected_beer_id,
             version_number=version_number,
             status=status,
             effective_from=effective_from,

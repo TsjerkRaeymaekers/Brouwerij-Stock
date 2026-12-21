@@ -16,7 +16,7 @@ from app.models import (
     BasislijstVersion,
     Batch,
     BatchIngredientAllocation,
-    BeerType,
+    Beer,
     Brewery,
     Customer,
     ExciseDeclaration,
@@ -37,7 +37,7 @@ from app.schemas import (
     BasislijstLineCreate,
     BasislijstVersionCreate,
     BatchCreate,
-    BeerTypeCreate,
+    BeerCreate,
     BreweryCreate,
     CustomerCreate,
     FermenterCreate,
@@ -117,7 +117,14 @@ register_create_route("/api/v1/breweries", Brewery, BreweryCreate)
 register_create_route("/api/v1/tax-warehouses", TaxWarehouse, TaxWarehouseCreate)
 register_create_route("/api/v1/fermenters", Fermenter, FermenterCreate)
 register_create_route("/api/v1/ingredients", Ingredient, IngredientCreate)
-register_create_route("/api/v1/beer-types", BeerType, BeerTypeCreate)
+register_create_route("/api/v1/beer-types", Beer, BeerCreate)
+
+
+@app.post("/api/v1/beers", status_code=201)
+def create_beer(payload: BeerCreate, db: Session = Depends(get_db)):
+    return persist(db, Beer, payload)
+
+
 register_create_route("/api/v1/basislijst-versions", BasislijstVersion, BasislijstVersionCreate)
 register_create_route("/api/v1/basislijst-lines", BasislijstLine, BasislijstLineCreate)
 register_create_route("/api/v1/packaging-types", PackagingType, PackagingTypeCreate)
@@ -310,7 +317,7 @@ def batches_page(request: Request, db: Session = Depends(get_db), error: str | N
         {
             "request": request,
             "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
-            "beer_types": db.query(BeerType).all(),
+            "beers": db.query(Beer).all(),
             "versions": db.query(BasislijstVersion).filter(BasislijstVersion.status.in_(["ACTIVE", "APPROVED"])).all(),
             "fermenters": db.query(Fermenter).all(),
             "error": error,
@@ -322,7 +329,8 @@ def batches_page(request: Request, db: Session = Depends(get_db), error: str | N
 def create_batch_ui(
     request: Request,
     batch_number: str = Form(...),
-    beer_type_id: int = Form(...),
+    beer_id: int | None = Form(None),
+    beer_type_id: int | None = Form(None),
     basislijst_version_id: int = Form(...),
     fermenter_id: int = Form(...),
     planned_volume_hl: Decimal = Form(...),
@@ -330,11 +338,14 @@ def create_batch_ui(
     db: Session = Depends(get_db),
 ):
     try:
+        selected_beer_id = beer_id or beer_type_id
+        if selected_beer_id is None:
+            raise BusinessRuleError("BEER_REQUIRED", "Naam bier is verplicht")
         services.create_batch(
             db,
             BatchCreate(
                 batch_number=batch_number,
-                beer_type_id=beer_type_id,
+                beer_id=selected_beer_id,
                 basislijst_version_id=basislijst_version_id,
                 fermenter_id=fermenter_id,
                 planned_volume_hl=planned_volume_hl,
@@ -348,7 +359,7 @@ def create_batch_ui(
             {
                 "request": request,
                 "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
-                "beer_types": db.query(BeerType).all(),
+                "beers": db.query(Beer).all(),
                 "versions": db.query(BasislijstVersion).filter(BasislijstVersion.status.in_(["ACTIVE", "APPROVED"])).all(),
                 "fermenters": db.query(Fermenter).all(),
                 "error": f"{exc.code}: {exc.message}",

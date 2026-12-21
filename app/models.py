@@ -15,7 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, synonym
 
 from app.database import Base
 
@@ -152,26 +152,33 @@ class Receipt(Base):
     incoming_document = relationship("IncomingDocument", back_populates="receipts")
 
 
-class BeerType(Base):
+class Beer(Base):
     __tablename__ = "beer_types"
     id = Column(Integer, primary_key=True)
     name = Column(String(200), nullable=False, unique=True)
     description = Column(Text)
     plato = Column(Numeric(5, 2))
     brewing_yield = Column(Numeric(5, 2))
+    basislijst_versions = relationship("BasislijstVersion", back_populates="beer")
+    batches = relationship("Batch", back_populates="beer")
+
+
+BeerType = Beer
 
 
 class BasislijstVersion(Base):
     __tablename__ = "basislijst_versions"
     __table_args__ = (UniqueConstraint("beer_type_id", "version_number", name="uq_basislijst_version"),)
     id = Column(Integer, primary_key=True)
-    beer_type_id = Column(ForeignKey("beer_types.id"), nullable=False)
+    beer_id = Column("beer_type_id", ForeignKey("beer_types.id"), nullable=False)
+    beer_type_id = synonym("beer_id")
     version_number = Column(String(50), nullable=False)
     status = Column(String(30), nullable=False, default="DRAFT")
     effective_from = Column(Date, nullable=False)
     effective_to = Column(Date)
     submitted_at = Column(DateTime(timezone=True))
     document_reference = Column(String(200))
+    beer = relationship("Beer", back_populates="basislijst_versions")
     lines = relationship("BasislijstLine", back_populates="version", cascade="all, delete-orphan")
 
 
@@ -190,7 +197,8 @@ class Batch(Base):
     __tablename__ = "batches"
     id = Column(Integer, primary_key=True)
     batch_number = Column(String(100), nullable=False, unique=True)
-    beer_type_id = Column(ForeignKey("beer_types.id"), nullable=False)
+    beer_id = Column("beer_type_id", ForeignKey("beer_types.id"), nullable=False)
+    beer_type_id = synonym("beer_id")
     basislijst_version_id = Column(ForeignKey("basislijst_versions.id"), nullable=False)
     fermenter_id = Column(ForeignKey("fermenters.id"), nullable=False)
     planned_volume_hl = Column(Numeric(14, 3), nullable=False)
@@ -199,6 +207,7 @@ class Batch(Base):
     final_plato = Column(Numeric(5, 2))
     abv = Column(Numeric(5, 2))
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    beer = relationship("Beer", back_populates="batches")
     ingredient_allocations = relationship("BatchIngredientAllocation", back_populates="batch")
     transfers = relationship("FermenterTransfer", back_populates="batch")
 

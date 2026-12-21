@@ -9,7 +9,7 @@ from app import services
 from app.models import (
     BasislijstLine,
     BasislijstVersion,
-    BeerType,
+    Beer,
     IncomingDocument,
     Ingredient,
     IngredientLot,
@@ -78,16 +78,16 @@ def test_excel_import_parser(db):
 
 def test_basislijst_forms_and_report_pages(db, client):
     response = client.post(
-        "/ui/beer-types",
+        "/ui/beers",
         data={"name": "Testbier", "plato": "12.5", "brewing_yield": "85"},
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text
-    beer_type = db.query(BeerType).filter_by(name="Testbier").one()
+    beer = db.query(Beer).filter_by(name="Testbier").one()
     response = client.post(
         "/ui/basislijst-versions",
         data={
-            "beer_type_id": str(beer_type.id),
+            "beer_id": str(beer.id),
             "version_number": "V1",
             "status": "ACTIVE",
             "effective_from": "2026-01-01",
@@ -113,13 +113,20 @@ def test_basislijst_forms_and_report_pages(db, client):
     assert db.query(BasislijstLine).count() == 1
     manage_page = client.get("/basislijsten")
     assert manage_page.status_code == 200
-    assert "biertype" in manage_page.text
+    assert "Naam bier" in manage_page.text
+    assert "Biertype" not in manage_page.text
+    menu = client.get("/")
+    assert menu.status_code == 200
+    assert "menu-group-title" in menu.text
+    assert "Voorraad" in menu.text
+    assert "Productie" in menu.text
     report = client.get(f"/reports/basislijst?version_id={version.id}")
     assert report.status_code == 200
     assert "Testbier" in report.text
     assert "Testmout" in report.text
     assert "12.5" in report.text
-    assert "Biotype" not in report.text
+    assert "Naam bier" in report.text
+    assert "Biertype" not in report.text
 
 
 def test_ai_upload_without_api_key_is_reviewable_error(db, client, monkeypatch):
@@ -208,3 +215,24 @@ def test_mistral_extraction_uses_ocr_and_validates_items(monkeypatch):
         "data:application/pdf;base64,"
     )
     assert requests[1][0].endswith("/chat/completions")
+
+
+def test_beer_name_api_accepts_new_and_legacy_identifiers(client):
+    new_beer = client.post("/api/v1/beers", json={"name": "API Nieuwe Bier"})
+    assert new_beer.status_code == 201, new_beer.text
+    legacy_beer = client.post("/api/v1/beer-types", json={"name": "API Oude Bier"})
+    assert legacy_beer.status_code == 201, legacy_beer.text
+    for payload in [
+        {
+            "beer_id": new_beer.json()["id"],
+            "version_number": "NEW-1",
+            "effective_from": "2026-01-01",
+        },
+        {
+            "beer_type_id": legacy_beer.json()["id"],
+            "version_number": "LEGACY-1",
+            "effective_from": "2026-01-01",
+        },
+    ]:
+        response = client.post("/api/v1/basislijst-versions", json=payload)
+        assert response.status_code == 201, response.text

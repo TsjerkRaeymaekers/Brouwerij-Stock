@@ -8,6 +8,7 @@ def test_seed_and_ui_pages(db, client):
     assert db.query(FinishedGoodLot).filter_by(lot_code="DEMO-FG-001").first() is not None
     for path in [
         "/",
+        "/batches",
         "/inventory",
         "/incoming",
         "/basislijsten",

@@ -3,20 +3,20 @@
 {% block content %}
 <h1>Basislijst rapport</h1>
 <form method="get" action="/reports/basislijst">
-  <label>Bier en basislijstversie
+  <label>Biernaam en basislijstversie
     <select name="version_id">
-      {% for row in version_rows %}<option value="{{ row.version.id }}" {{ 'selected' if selected and selected.id == row.version.id else '' }}>{{ row.beer_type.name if row.beer_type else 'Onbekend biertype' }} — {{ row.version.version_number }} — {{ row.version.status }}</option>{% endfor %}
+      {% for row in version_rows %}<option value="{{ row.version.id }}" {{ 'selected' if selected and selected.id == row.version.id else '' }}>{{ row.beer.name if row.beer else 'Onbekende biernaam' }} — {{ row.version.version_number }} — {{ row.version.status }}</option>{% endfor %}
     </select>
   </label>
   <button type="submit">Toon</button>
 </form>
 {% if selected %}
 <section>
-  <h2>{{ beer_type.name if beer_type else 'Biernaam ontbreekt' }}</h2>
+  <h2>{{ beer.name if beer else 'Biernaam ontbreekt' }}</h2>
   <p>
-    <strong>Biertype:</strong> {{ beer_type.name if beer_type else '—' }}<br>
+    <strong>Naam bier:</strong> {{ beer.name if beer else '—' }}<br>
     <strong>Basislijstversie:</strong> {{ selected.version_number }} · <strong>Status:</strong> {{ selected.status }}<br>
-    <strong>Graden Plato:</strong> {{ beer_type.plato if beer_type and beer_type.plato is not none else '—' }} · <strong>Geldig vanaf:</strong> {{ selected.effective_from }}
+    <strong>Graden Plato:</strong> {{ beer.plato if beer and beer.plato is not none else '—' }} · <strong>Geldig vanaf:</strong> {{ selected.effective_from }}
     {% if selected.effective_to %} · <strong>Tot:</strong> {{ selected.effective_to }}{% endif %}
     {% if selected.document_reference %} · <strong>Document:</strong> {{ selected.document_reference }}{% endif %}
   </p>

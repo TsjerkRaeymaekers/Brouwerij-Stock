@@ -138,12 +138,19 @@ main > h1:first-child + p {
 }
 
 .site-menu {
+  position: relative;
   margin-left: auto;
 }
 
 .site-menu summary {
-  display: none;
+  display: flex;
+  align-items: center;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid rgb(255 255 255 / 25%);
+  border-radius: 8px;
+  color: #fff;
   cursor: pointer;
+  font-weight: 700;
   list-style: none;
 }
 
@@ -151,27 +158,63 @@ main > h1:first-child + p {
   display: none;
 }
 
+.site-menu[open] summary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
 .site-menu > nav {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.75rem);
+  right: 0;
+  display: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  width: min(820px, calc(100vw - 2rem));
+  max-height: 70vh;
+  padding: 1.25rem;
+  overflow-y: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: 0 16px 40px rgb(51 34 25 / 22%);
+}
+
+.site-menu[open] > nav {
+  display: grid;
+}
+
+.menu-group {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.35rem;
+}
+
+.menu-group-title {
+  margin-bottom: 0.35rem;
+  color: var(--color-accent);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .site-menu nav a {
   display: block;
-  padding: 0.55rem 0.7rem;
-  border-radius: 8px;
-  color: #f5f0e8;
-  font-size: 0.9rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 7px;
+  color: var(--color-primary);
+  font-size: 0.92rem;
   font-weight: 600;
   text-decoration: none;
 }
 
 .site-menu nav a:hover,
 .site-menu nav a:focus-visible {
-  background: rgb(255 255 255 / 12%);
-  color: #fff;
+  background: var(--color-accent-soft);
+  color: var(--color-primary-dark);
 }
 
 section,
@@ -431,28 +474,13 @@ ol {
     flex-wrap: wrap;
   }
 
-  .site-menu summary {
-    display: block;
-    padding: 0.55rem 0.8rem;
-    border: 1px solid rgb(255 255 255 / 25%);
-    border-radius: 8px;
-    color: #fff;
-    font-weight: 700;
-  }
-
   .site-menu > nav {
-    display: none;
-  }
-
-  .site-menu[open] {
-    width: 100%;
-  }
-
-  .site-menu[open] > nav {
-    display: grid;
+    position: fixed;
+    top: 5rem;
+    right: 1rem;
+    left: 1rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-    padding-top: 0.75rem;
+    width: auto;
   }
 }
 

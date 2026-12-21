@@ -6,9 +6,9 @@
 <form method="post" action="/ui/batches">
   <h2>Nieuwe batch</h2>
   <label>Batchnummer <input name="batch_number" required></label>
-  <label>Biertype
-    <select name="beer_type_id" required>
-      {% for beer_type in beer_types %}<option value="{{ beer_type.id }}">{{ beer_type.name }}</option>{% endfor %}
+  <label>Naam bier
+    <select name="beer_id" required>
+      {% for beer in beers %}<option value="{{ beer.id }}">{{ beer.name }}</option>{% endfor %}
     </select>
   </label>
   <label>Basislijstversie

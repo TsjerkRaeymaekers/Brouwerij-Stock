@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 class BaseSchema(BaseModel):
@@ -58,15 +58,18 @@ class IncomingRow(BaseSchema):
     received_at: datetime | None = None
 
 
-class BeerTypeCreate(BaseSchema):
+class BeerCreate(BaseSchema):
     name: str
     description: str | None = None
     plato: Decimal | None = None
     brewing_yield: Decimal | None = None
 
 
+BeerTypeCreate = BeerCreate
+
+
 class BasislijstVersionCreate(BaseSchema):
-    beer_type_id: int
+    beer_id: int = Field(validation_alias=AliasChoices("beer_id", "beer_type_id"))
     version_number: str
     status: str = "DRAFT"
     effective_from: date
@@ -131,7 +134,7 @@ class IngredientLotCreate(BaseSchema):
 
 class BatchCreate(BaseSchema):
     batch_number: str
-    beer_type_id: int
+    beer_id: int = Field(validation_alias=AliasChoices("beer_id", "beer_type_id"))
     basislijst_version_id: int
     fermenter_id: int
     planned_volume_hl: Decimal

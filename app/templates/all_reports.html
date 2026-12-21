@@ -16,8 +16,8 @@
 <section>
   <h2>2. Basislijsten / receptuur per biersoort</h2>
   {% for row in version_rows %}
-  <h3>{{ row.beer_type.name }} — {{ row.version.version_number }} ({{ row.version.status }})</h3>
-  <p>Graden Plato: {{ row.beer_type.plato or '—' }} · Van kracht vanaf {{ row.version.effective_from }}</p>
+  <h3>{{ row.beer.name }} — {{ row.version.version_number }} ({{ row.version.status }})</h3>
+  <p>Graden Plato: {{ row.beer.plato or '—' }} · Van kracht vanaf {{ row.version.effective_from }}</p>
   <table><thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Aard / na gisting</th></tr></thead><tbody>
   {% for line in row.lines %}<tr><td>{{ line.ingredient.name if line.ingredient else line.line.ingredient_id }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Toevoeging na gisting' if line.line.post_fermentation else 'Mout / hoofdgisting' }}</td></tr>{% endfor %}
   </tbody></table>
@@ -29,8 +29,8 @@
   {% for declaration in brew_declarations %}<tr><td>{{ declaration.declaration_number }}</td><td>{{ declaration.batch_id }}</td><td>{{ declaration.status }}</td><td>{{ declaration.submitted_at or '—' }}</td><td>{{ declaration.document_reference or '—' }}</td></tr>{% endfor %}
   </tbody></table>
   <h3>Batches</h3>
-  <table><thead><tr><th>Batchnummer</th><th>Biertype</th><th>Productiedatum</th><th>Gepland volume (hl)</th><th>Definitief Plato</th><th>Status</th></tr></thead><tbody>
-  {% for batch in batches %}<tr><td>{{ batch.batch_number }}</td><td>{{ batch.beer_type_id }}</td><td>{{ batch.production_date }}</td><td>{{ batch.planned_volume_hl }}</td><td>{{ batch.final_plato or '—' }}</td><td>{{ batch.status }}</td></tr>{% endfor %}
+  <table><thead><tr><th>Batchnummer</th><th>Naam bier</th><th>Productiedatum</th><th>Gepland volume (hl)</th><th>Definitief Plato</th><th>Status</th></tr></thead><tbody>
+  {% for batch in batches %}<tr><td>{{ batch.batch_number }}</td><td>{{ batch.beer.name if batch.beer else batch.beer_id }}</td><td>{{ batch.production_date }}</td><td>{{ batch.planned_volume_hl }}</td><td>{{ batch.final_plato or '—' }}</td><td>{{ batch.status }}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section>

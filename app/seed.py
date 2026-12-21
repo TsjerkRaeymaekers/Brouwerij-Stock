@@ -8,7 +8,7 @@ from app.models import (
     BasislijstLine,
     BasislijstVersion,
     Batch,
-    BeerType,
+    Beer,
     Brewery,
     Customer,
     ExciseRateVersion,
@@ -85,16 +85,16 @@ def seed_demo(db: Session) -> None:
             db.flush()
         ingredients[name] = ingredient
 
-    beer_type = db.query(BeerType).filter_by(name="Demo Blond").first()
-    if beer_type is None:
-        beer_type = BeerType(name="Demo Blond", description="Demobier voor traceerbaarheid", plato=Decimal("9.4"))
-        db.add(beer_type)
+    beer = db.query(Beer).filter_by(name="Demo Blond").first()
+    if beer is None:
+        beer = Beer(name="Demo Blond", description="Demobier voor traceerbaarheid", plato=Decimal("9.4"))
+        db.add(beer)
         db.flush()
 
-    version = db.query(BasislijstVersion).filter_by(beer_type_id=beer_type.id, version_number="1.0").first()
+    version = db.query(BasislijstVersion).filter_by(beer_id=beer.id, version_number="1.0").first()
     if version is None:
         version = BasislijstVersion(
-            beer_type_id=beer_type.id,
+            beer_id=beer.id,
             version_number="1.0",
             status="ACTIVE",
             effective_from=date(2020, 1, 1),
@@ -184,7 +184,7 @@ def seed_demo(db: Session) -> None:
         db,
         BatchCreate(
             batch_number="DEMO-001",
-            beer_type_id=beer_type.id,
+            beer_id=beer.id,
             basislijst_version_id=version.id,
             fermenter_id=fermenter.id,
             planned_volume_hl=Decimal("1"),

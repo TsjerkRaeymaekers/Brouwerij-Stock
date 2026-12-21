@@ -15,20 +15,36 @@
     </a>
     <details class="site-menu">
       <summary>Menu</summary>
-      <nav aria-label="Hoofdnavigatie">
-        <a href="/">Dashboard</a>
-        <a href="/batches">Batches</a>
-        <a href="/inventory">Grondstoffen</a>
-        <a href="/incoming">Inkomend</a>
-        <a href="/basislijsten">Basislijsten</a>
-        <a href="/fermenters">Gistvaten</a>
-        <a href="/finished-goods">Eindproducten</a>
-        <a href="/reports">Rapporten</a>
-        <a href="/traceability">Traceerbaarheid</a>
-        <a href="/shipments">Leveringen</a>
-        <a href="/configuration">Configuratie</a>
-        <a href="/settings">Settings</a>
-        <a href="/docs">API docs</a>
+      <nav class="menu-panel" aria-label="Hoofdnavigatie">
+        <div class="menu-group">
+          <span class="menu-group-title">Overzicht</span>
+          <a href="/">Dashboard</a>
+        </div>
+        <div class="menu-group">
+          <span class="menu-group-title">Voorraad</span>
+          <a href="/inventory">Grondstoffen</a>
+          <a href="/incoming">Inkomende grondstoffen</a>
+          <a href="/finished-goods">Eindproducten</a>
+          <a href="/shipments">Leveringen</a>
+        </div>
+        <div class="menu-group">
+          <span class="menu-group-title">Productie</span>
+          <a href="/batches">Batches</a>
+          <a href="/fermenters">Gistvaten</a>
+          <a href="/basislijsten">Basislijsten</a>
+        </div>
+        <div class="menu-group">
+          <span class="menu-group-title">Accijns &amp; rapport</span>
+          <a href="/reports">Rapportcatalogus</a>
+          <a href="/reports/all">Alle accijnsrapporten</a>
+          <a href="/traceability">Traceerbaarheid</a>
+        </div>
+        <div class="menu-group">
+          <span class="menu-group-title">Beheer</span>
+          <a href="/configuration">Configuratie</a>
+          <a href="/settings">Settings</a>
+          <a href="/docs">API docs</a>
+        </div>
       </nav>
     </details>
   </div>
