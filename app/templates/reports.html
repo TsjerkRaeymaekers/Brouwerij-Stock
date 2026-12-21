@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Rapporten · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Rapporten</h1>
+<p><a href="/reports/basislijst">Basislijst rapport</a> · <a href="/reports/ac4">AC4 rapport</a> · <a href="/traceability">Traceerbaarheid</a></p>
+<h2>Werkregister / movement log</h2>
+<table>
+  <thead><tr><th>ID</th><th>Type</th><th>Datum</th><th>Hoeveelheid</th><th>Eenheid</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Referentie</th></tr></thead>
+  <tbody>
+  {% for movement in movements %}<tr><td>{{ movement.id }}</td><td>{{ movement.type }}</td><td>{{ movement.occurred_at }}</td><td>{{ movement.quantity }}</td><td>{{ movement.unit }}</td><td>{{ movement.ingredient_lot_id or '' }}</td><td>{{ movement.finished_good_lot_id or '' }}</td><td>{{ movement.batch_id or '' }}</td><td>{{ movement.reference or '' }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}

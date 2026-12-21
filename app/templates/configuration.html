@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Configuratie · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Wettelijke configuratie</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<p>Controleer tarieven en categories vóór productiegebruik. De demowaarden zijn geen juridisch advies.</p>
+<form method="post" action="/ui/packaging-types">
+  <h2>Verpakkings type</h2>
+  <label>Naam <input name="name" required></label>
+  <label>Volume per eenheid (l) <input name="unit_volume_l" type="number" step="0.001" required></label>
+  <label>Individuele verpakking
+    <select name="individual_packaging"><option value="true">Ja</option><option value="false">Nee</option></select>
+  </label>
+  <label>Herbruikbaar
+    <select name="reusable"><option value="false">Nee</option><option value="true">Ja</option></select>
+  </label>
+  <button type="submit">Verpakkings type opslaan</button>
+</form>
+<form method="post" action="/ui/packaging-rules">
+  <h2>Verpakkingsregel</h2>
+  <label>Verpakkings type
+    <select name="packaging_type_id" required>{% for packaging in packaging_types %}<option value="{{ packaging.id }}">{{ packaging.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Regel type
+    <select name="rule_type"><option value="STANDARD">STANDARD</option><option value="REUSABLE_RECOGNIZED">REUSABLE_RECOGNIZED</option></select>
+  </label>
+  <label>Tarief (€ per hl) <input name="rate_eur_per_hl" type="number" step="0.000001" required></label>
+  <label>Erkenning vereist
+    <select name="recognition_required"><option value="false">Nee</option><option value="true">Ja</option></select>
+  </label>
+  <label>Geldig vanaf <input name="effective_from" type="date" required></label>
+  <label>Geldig tot <input name="effective_to" type="date"></label>
+  <button type="submit">Regel opslaan</button>
+</form>
+<form method="post" action="/ui/excise-rates">
+  <h2>Accijns tariefversie</h2>
+  <label>Geldig vanaf <input name="effective_from" type="date" required></label>
+  <label>Geldig tot <input name="effective_to" type="date"></label>
+  <label>Tarief type
+    <select name="rate_type"><option value="STANDARD">STANDARD</option><option value="SMALL_BREWERY">SMALL_BREWERY</option></select>
+  </label>
+  <label>Maximale jaarproductie (hl) <input name="production_max_hl" type="number" step="0.01"></label>
+  <label>Gewone accijns <input name="ordinary_rate" type="number" step="0.000001"></label>
+  <label>Bijzondere accijns <input name="special_rate" type="number" step="0.000001"></label>
+  <label>Totaal tarief <input name="total_rate" type="number" step="0.000001"></label>
+  <label>Bronreferentie <input name="source_reference"></label>
+  <button type="submit">Tarief opslaan</button>
+</form>
+<form method="post" action="/ui/plato-categories">
+  <h2>Plato categorie</h2>
+  <label>Minimum Plato <input name="min_plato" type="number" step="0.01" required></label>
+  <label>Maximum Plato <input name="max_plato" type="number" step="0.01" required></label>
+  <label>Categorie Plato <input name="category_plato" type="number" step="0.01" required></label>
+  <label>Geldig vanaf <input name="effective_from" type="date" required></label>
+  <label>Geldig tot <input name="effective_to" type="date"></label>
+  <button type="submit">Categorie opslaan</button>
+</form>
+<h2>Bestaande configuratie</h2>
+<h3>Verpakkingsregels</h3>
+<table><tbody>{% for rule in packaging_rules %}<tr><td>{{ rule.packaging_type_id }}</td><td>{{ rule.rule_type }}</td><td>€ {{ rule.rate_eur_per_hl }}/hl</td><td>{{ rule.effective_from }}</td></tr>{% endfor %}</tbody></table>
+<h3>Tarieven</h3>
+<table><tbody>{% for rate in rates %}<tr><td>{{ rate.rate_type }}</td><td>{{ rate.ordinary_rate or '' }}</td><td>{{ rate.special_rate or '' }}</td><td>{{ rate.total_rate or '' }}</td><td>{{ rate.effective_from }}</td></tr>{% endfor %}</tbody></table>
+<h3>Plato categories</h3>
+<table><tbody>{% for category in categories %}<tr><td>{{ category.min_plato }}–{{ category.max_plato }}</td><td>{{ category.category_plato }}</td><td>{{ category.effective_from }}</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

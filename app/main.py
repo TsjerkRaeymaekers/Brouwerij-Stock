@@ -56,8 +56,10 @@ from app.schemas import (
 )
 from app import services
 from app.services import BusinessRuleError
+from app.ui import router as ui_router
 
 app = FastAPI(title=settings.app_name)
+app.include_router(ui_router)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 

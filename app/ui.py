@@ -1,0 +1,590 @@
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
+from app import services
+from app.database import get_db
+from app.models import (
+    BasislijstVersion,
+    Batch,
+    Customer,
+    ExciseDeclaration,
+    ExciseRateVersion,
+    Fermenter,
+    FermenterTransfer,
+    FinishedGoodLot,
+    Ingredient,
+    IngredientLot,
+    PackagingRule,
+    PackagingType,
+    PlatoCategory,
+    ReleaseForConsumption,
+    Shipment,
+    ShipmentLine,
+    StockMovement,
+    TaxWarehouse,
+)
+from app.schemas import (
+    CustomerCreate,
+    FermenterCreate,
+    FermenterTransferCreate,
+    FinishedGoodLotCreate,
+    IngredientCreate,
+    IngredientLotCreate,
+    PackagingRuleCreate,
+    PackagingTypeCreate,
+    PlatoCategoryCreate,
+    ReleaseCreate,
+    ShipmentCreate,
+    ShipmentLineCreate,
+    WipLossCreate,
+    ExciseRateVersionCreate,
+)
+from app.seed import seed_demo
+from app.services import BusinessRuleError
+
+router = APIRouter()
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+def create_record(db: Session, model, payload):
+    obj = model(**payload.model_dump())
+    db.add(obj)
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+def inventory_context(db: Session):
+    return {
+        "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
+        "lot_rows": [
+            {
+                "lot": lot,
+                "ingredient": db.get(Ingredient, lot.ingredient_id),
+                "unit": db.get(Ingredient, lot.ingredient_id).unit,
+                "balance": services.lot_balance(db, lot.id),
+            }
+            for lot in db.query(IngredientLot).order_by(IngredientLot.id.desc()).all()
+        ],
+    }
+
+
+def fermenter_context(db: Session):
+    overfill = services.get_overfill_percent(db)
+    rows = []
+    for fermenter in db.query(Fermenter).order_by(Fermenter.name).all():
+        capacity = services.dec(fermenter.capacity_l)
+        rows.append(
+            {
+                "fermenter": fermenter,
+                "volume": services.fermenter_volume(db, fermenter.id),
+                "max_allowed": capacity * (Decimal("1") + overfill / Decimal("100")),
+            }
+        )
+    return {
+        "fermenter_rows": rows,
+        "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
+        "warehouses": db.query(TaxWarehouse).order_by(TaxWarehouse.permit_number).all(),
+        "batches": db.query(Batch).order_by(Batch.batch_number).all(),
+        "transfers": db.query(FermenterTransfer).order_by(FermenterTransfer.id.desc()).all(),
+        "overfill": overfill,
+    }
+
+
+def finished_context(db: Session):
+    finished_rows = []
+    for lot in db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all():
+        finished_rows.append(
+            {
+                "lot": lot,
+                "batch": db.get(Batch, lot.batch_id),
+                "packaging": db.get(PackagingType, lot.packaging_type_id),
+                "balance": services.finished_lot_balance(db, lot.id),
+            }
+        )
+    release_rows = []
+    for release in db.query(ReleaseForConsumption).order_by(ReleaseForConsumption.id.desc()).all():
+        release_rows.append(
+            {
+                "release": release,
+                "lot": db.get(FinishedGoodLot, release.finished_good_lot_id),
+                "declaration": db.query(ExciseDeclaration)
+                .filter_by(release_for_consumption_id=release.id)
+                .first(),
+            }
+        )
+    return {
+        "batches": db.query(Batch).order_by(Batch.batch_number).all(),
+        "packaging_types": db.query(PackagingType).order_by(PackagingType.name).all(),
+        "finished_rows": finished_rows,
+        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all(),
+        "release_rows": release_rows,
+    }
+
+
+def reports_context(db: Session):
+    return {
+        "movements": db.query(StockMovement).order_by(StockMovement.id.desc()).all(),
+        "versions": db.query(BasislijstVersion).order_by(BasislijstVersion.id).all(),
+        "declarations": db.query(ExciseDeclaration).order_by(ExciseDeclaration.id.desc()).all(),
+    }
+
+
+def basislijst_context(db: Session, version_id: int | None):
+    versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id).all()
+    selected = db.get(BasislijstVersion, version_id) if version_id else (versions[0] if versions else None)
+    return {"versions": versions, "selected": selected}
+
+
+def ac4_context(db: Session, declaration_id: int | None):
+    declarations = db.query(ExciseDeclaration).order_by(ExciseDeclaration.id.desc()).all()
+    selected = db.get(ExciseDeclaration, declaration_id) if declaration_id else (declarations[0] if declarations else None)
+    return {"declarations": declarations, "selected": selected}
+
+
+def traceability_context(db: Session, ingredient_lot_id: int | None, finished_good_lot_id: int | None):
+    result = None
+    if ingredient_lot_id:
+        result = services.trace_ingredient_lot(db, ingredient_lot_id)
+    elif finished_good_lot_id:
+        result = services.trace_finished_good_lot(db, finished_good_lot_id)
+    return {
+        "ingredient_lots": db.query(IngredientLot).order_by(IngredientLot.lot_code).all(),
+        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all(),
+        "result": result,
+    }
+
+
+def shipments_context(db: Session):
+    rows = []
+    for shipment in db.query(Shipment).order_by(Shipment.id.desc()).all():
+        rows.append(
+            {
+                "shipment": shipment,
+                "customer": db.get(Customer, shipment.customer_id),
+                "lines": db.query(ShipmentLine).filter_by(shipment_id=shipment.id).all(),
+            }
+        )
+    return {
+        "customers": db.query(Customer).order_by(Customer.name).all(),
+        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all(),
+        "shipment_rows": rows,
+    }
+
+
+def configuration_context(db: Session):
+    return {
+        "packaging_types": db.query(PackagingType).order_by(PackagingType.name).all(),
+        "packaging_rules": db.query(PackagingRule).order_by(PackagingRule.id.desc()).all(),
+        "rates": db.query(ExciseRateVersion).order_by(ExciseRateVersion.id.desc()).all(),
+        "categories": db.query(PlatoCategory).order_by(PlatoCategory.min_plato).all(),
+    }
+
+
+def error_page(template: str, request: Request, db: Session, exc: BusinessRuleError, context_func, **kwargs):
+    return templates.TemplateResponse(
+        template,
+        {"request": request, **context_func(db, **kwargs), "error": f"{exc.code}: {exc.message}"},
+        status_code=409,
+    )
+
+
+@router.get("/inventory", include_in_schema=False)
+def inventory_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+    return templates.TemplateResponse(
+        "inventory.html", {"request": request, **inventory_context(db), "error": error}
+    )
+
+
+@router.post("/ui/ingredients", include_in_schema=False)
+def create_ingredient_ui(
+    request: Request,
+    name: str = Form(...),
+    category: str = Form(...),
+    unit: str = Form(...),
+    min_stock: Decimal = Form(0),
+    db: Session = Depends(get_db),
+):
+    try:
+        create_record(db, Ingredient, IngredientCreate(name=name, category=category, unit=unit, min_stock=min_stock))
+        return RedirectResponse(url="/inventory", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("inventory.html", request, db, exc, inventory_context)
+
+
+@router.post("/ui/ingredient-lots", include_in_schema=False)
+def receive_ingredient_lot_ui(
+    request: Request,
+    ingredient_id: int = Form(...),
+    lot_code: str = Form(...),
+    quantity: Decimal = Form(...),
+    unit: str = Form(...),
+    expiry_date: date | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.receive_ingredient_lot(
+            db,
+            IngredientLotCreate(
+                ingredient_id=ingredient_id,
+                lot_code=lot_code,
+                quantity=quantity,
+                unit=unit,
+                expiry_date=expiry_date,
+            ),
+        )
+        return RedirectResponse(url="/inventory", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("inventory.html", request, db, exc, inventory_context)
+
+
+@router.get("/fermenters", include_in_schema=False)
+def fermenters_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+    return templates.TemplateResponse(
+        "fermenters.html", {"request": request, **fermenter_context(db), "error": error}
+    )
+
+
+@router.post("/ui/fermenters", include_in_schema=False)
+def create_fermenter_ui(
+    request: Request,
+    tax_warehouse_id: int = Form(...),
+    name: str = Form(...),
+    capacity_l: Decimal = Form(...),
+    headspace_percent: Decimal = Form(30),
+    serial_number: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        create_record(
+            db,
+            Fermenter,
+            FermenterCreate(
+                tax_warehouse_id=tax_warehouse_id,
+                name=name,
+                capacity_l=capacity_l,
+                headspace_percent=headspace_percent,
+                serial_number=serial_number,
+            ),
+        )
+        return RedirectResponse(url="/fermenters", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("fermenters.html", request, db, exc, fermenter_context)
+
+
+@router.post("/ui/transfers", include_in_schema=False)
+def create_transfer_ui(
+    request: Request,
+    batch_id: int = Form(...),
+    type: str = Form(...),
+    from_fermenter_id: int | None = Form(None),
+    to_fermenter_id: int | None = Form(None),
+    volume_l: Decimal = Form(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.create_transfer(
+            db,
+            FermenterTransferCreate(
+                batch_id=batch_id,
+                type=type,
+                from_fermenter_id=from_fermenter_id,
+                to_fermenter_id=to_fermenter_id,
+                volume_l=volume_l,
+            ),
+        )
+        return RedirectResponse(url="/fermenters", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("fermenters.html", request, db, exc, fermenter_context)
+
+
+@router.post("/ui/wip-loss", include_in_schema=False)
+def create_wip_loss_ui(
+    request: Request,
+    batch_id: int = Form(...),
+    fermenter_id: int = Form(...),
+    quantity_l: Decimal = Form(...),
+    reason: str = Form(...),
+    reported_by: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.create_wip_loss(
+            db,
+            WipLossCreate(
+                batch_id=batch_id,
+                fermenter_id=fermenter_id,
+                quantity_l=quantity_l,
+                reason=reason,
+                reported_by=reported_by,
+            ),
+        )
+        return RedirectResponse(url="/fermenters", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("fermenters.html", request, db, exc, fermenter_context)
+
+
+@router.get("/finished-goods", include_in_schema=False)
+def finished_goods_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+    return templates.TemplateResponse(
+        "finished_good.html", {"request": request, **finished_context(db), "error": error}
+    )
+
+
+@router.post("/ui/finished-goods", include_in_schema=False)
+def create_finished_good_ui(
+    request: Request,
+    batch_id: int = Form(...),
+    packaging_type_id: int = Form(...),
+    lot_code: str = Form(...),
+    quantity: int = Form(...),
+    recognition_reference: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.create_finished_good_lot(
+            db,
+            FinishedGoodLotCreate(
+                batch_id=batch_id,
+                packaging_type_id=packaging_type_id,
+                lot_code=lot_code,
+                quantity=quantity,
+                recognition_reference=recognition_reference,
+            ),
+        )
+        return RedirectResponse(url="/finished-goods", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("finished_good.html", request, db, exc, finished_context)
+
+
+@router.post("/ui/releases", include_in_schema=False)
+def create_release_ui(
+    request: Request,
+    finished_good_lot_id: int = Form(...),
+    release_date: date = Form(...),
+    quantity: int = Form(...),
+    plato: Decimal | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.create_release(
+            db,
+            ReleaseCreate(
+                finished_good_lot_id=finished_good_lot_id,
+                release_date=release_date,
+                quantity=quantity,
+                plato=plato,
+            ),
+        )
+        return RedirectResponse(url="/finished-goods", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("finished_good.html", request, db, exc, finished_context)
+
+
+@router.get("/reports", include_in_schema=False)
+def reports_page(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse("reports.html", {"request": request, **reports_context(db)})
+
+
+@router.get("/reports/basislijst", include_in_schema=False)
+def basislijst_page(request: Request, version_id: int | None = None, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(
+        "basislijst.html", {"request": request, **basislijst_context(db, version_id)}
+    )
+
+
+@router.get("/reports/ac4", include_in_schema=False)
+def ac4_page(request: Request, declaration_id: int | None = None, db: Session = Depends(get_db)):
+    return templates.TemplateResponse("ac4.html", {"request": request, **ac4_context(db, declaration_id)})
+
+
+@router.post("/ui/ac4/{declaration_id}/payment", include_in_schema=False)
+def pay_ac4_ui(declaration_id: int, db: Session = Depends(get_db)):
+    declaration = db.get(ExciseDeclaration, declaration_id)
+    if declaration is None:
+        return RedirectResponse(url="/reports/ac4", status_code=303)
+    declaration.status = "PAID"
+    declaration.paid_at = services.utc_now()
+    db.commit()
+    return RedirectResponse(url=f"/reports/ac4?declaration_id={declaration.id}", status_code=303)
+
+
+@router.get("/traceability", include_in_schema=False)
+def traceability_page(
+    request: Request,
+    ingredient_lot_id: int | None = None,
+    finished_good_lot_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    try:
+        context = traceability_context(db, ingredient_lot_id, finished_good_lot_id)
+    except BusinessRuleError as exc:
+        context = traceability_context(db, None, None)
+        context["error"] = f"{exc.code}: {exc.message}"
+    else:
+        context["error"] = None
+    return templates.TemplateResponse("traceability.html", {"request": request, **context})
+
+
+@router.get("/shipments", include_in_schema=False)
+def shipments_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+    return templates.TemplateResponse(
+        "shipments.html", {"request": request, **shipments_context(db), "error": error}
+    )
+
+
+@router.post("/ui/customers", include_in_schema=False)
+def create_customer_ui(request: Request, name: str = Form(...), address: str | None = Form(None), db: Session = Depends(get_db)):
+    create_record(db, Customer, CustomerCreate(name=name, address=address))
+    return RedirectResponse(url="/shipments", status_code=303)
+
+
+@router.post("/ui/shipments", include_in_schema=False)
+def create_shipment_ui(
+    request: Request,
+    customer_id: int = Form(...),
+    shipment_date: date = Form(...),
+    reference: str | None = Form(None),
+    finished_good_lot_id: int = Form(...),
+    quantity: int = Form(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.create_shipment(
+            db,
+            ShipmentCreate(
+                customer_id=customer_id,
+                shipment_date=shipment_date,
+                reference=reference,
+                lines=[
+                    ShipmentLineCreate(
+                        finished_good_lot_id=finished_good_lot_id,
+                        quantity=quantity,
+                    )
+                ],
+            ),
+        )
+        return RedirectResponse(url="/shipments", status_code=303)
+    except BusinessRuleError as exc:
+        return error_page("shipments.html", request, db, exc, shipments_context)
+
+
+@router.get("/configuration", include_in_schema=False)
+def configuration_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+    return templates.TemplateResponse(
+        "configuration.html", {"request": request, **configuration_context(db), "error": error}
+    )
+
+
+@router.post("/ui/packaging-types", include_in_schema=False)
+def create_packaging_type_ui(
+    request: Request,
+    name: str = Form(...),
+    unit_volume_l: Decimal = Form(...),
+    individual_packaging: bool = Form(True),
+    reusable: bool = Form(False),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        PackagingType,
+        PackagingTypeCreate(
+            name=name,
+            unit_volume_l=unit_volume_l,
+            individual_packaging=individual_packaging,
+            reusable=reusable,
+        ),
+    )
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/packaging-rules", include_in_schema=False)
+def create_packaging_rule_ui(
+    request: Request,
+    packaging_type_id: int = Form(...),
+    rule_type: str = Form("STANDARD"),
+    rate_eur_per_hl: Decimal = Form(...),
+    recognition_required: bool = Form(False),
+    effective_from: date = Form(...),
+    effective_to: date | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        PackagingRule,
+        PackagingRuleCreate(
+            packaging_type_id=packaging_type_id,
+            rule_type=rule_type,
+            rate_eur_per_hl=rate_eur_per_hl,
+            recognition_required=recognition_required,
+            effective_from=effective_from,
+            effective_to=effective_to,
+        ),
+    )
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/excise-rates", include_in_schema=False)
+def create_excise_rate_ui(
+    request: Request,
+    effective_from: date = Form(...),
+    effective_to: date | None = Form(None),
+    rate_type: str = Form("STANDARD"),
+    production_max_hl: Decimal | None = Form(None),
+    ordinary_rate: Decimal | None = Form(None),
+    special_rate: Decimal | None = Form(None),
+    total_rate: Decimal | None = Form(None),
+    source_reference: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        ExciseRateVersion,
+        ExciseRateVersionCreate(
+            effective_from=effective_from,
+            effective_to=effective_to,
+            rate_type=rate_type,
+            production_max_hl=production_max_hl,
+            ordinary_rate=ordinary_rate,
+            special_rate=special_rate,
+            total_rate=total_rate,
+            source_reference=source_reference,
+        ),
+    )
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/plato-categories", include_in_schema=False)
+def create_plato_category_ui(
+    request: Request,
+    min_plato: Decimal = Form(...),
+    max_plato: Decimal = Form(...),
+    category_plato: Decimal = Form(...),
+    effective_from: date = Form(...),
+    effective_to: date | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    create_record(
+        db,
+        PlatoCategory,
+        PlatoCategoryCreate(
+            min_plato=min_plato,
+            max_plato=max_plato,
+            category_plato=category_plato,
+            effective_from=effective_from,
+            effective_to=effective_to,
+        ),
+    )
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/seed", include_in_schema=False)
+def seed_ui(db: Session = Depends(get_db)):
+    seed_demo(db)
+    return RedirectResponse(url="/", status_code=303)

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}AC4 · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>AC4 rapport</h1>
+<form method="get" action="/reports/ac4">
+  <label>Aangifte
+    <select name="declaration_id">
+      {% for declaration in declarations %}<option value="{{ declaration.id }}" {{ 'selected' if selected and selected.id == declaration.id else '' }}>AC4 #{{ declaration.id }} — {{ declaration.status }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Toon</button>
+</form>
+{% if selected %}
+<h2>Aangifte #{{ selected.id }} — {{ selected.status }}</h2>
+<p>AC4-nummer: {{ selected.ac4_number or 'nog niet toegekend' }}<br>Betaal deadline: {{ selected.payment_due_date }}<br>Totaal: € {{ selected.total_amount }}</p>
+{% if selected.status != 'PAID' %}<form method="post" action="/ui/ac4/{{ selected.id }}/payment"><button type="submit">Betaling registreren</button></form>{% endif %}
+<table>
+  <thead><tr><th>Belastbare liters</th><th>hl</th><th>Plato categorie</th><th>hl°Plato</th><th>Gewone accijns</th><th>Bijzondere accijns</th><th>Verpakking</th><th>Totaal</th></tr></thead>
+  <tbody>
+  {% for line in selected.lines %}<tr><td>{{ line.taxable_liters }}</td><td>{{ line.taxable_hl }}</td><td>{{ line.plato_category }}</td><td>{{ line.hl_plato }}</td><td>{{ line.ordinary_amount or '' }}</td><td>{{ line.special_amount or '' }}</td><td>{{ line.packaging_amount }}</td><td>{{ line.total_amount }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}<p>Geen AC4-aangifte beschikbaar.</p>{% endif %}
+{% endblock %}

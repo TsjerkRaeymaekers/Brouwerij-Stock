@@ -3,10 +3,20 @@
 <h1>Brouwerij Stock</h1>
 <p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding.</p>
 <div class="cards">
-  <div class="card"><strong>Batches</strong><br>{{ batch_count }}</div>
-  <div class="card"><strong>Grondstoflots</strong><br>{{ ingredient_lot_count }}</div>
-  <div class="card"><strong>Eindproductlots</strong><br>{{ finished_lot_count }}</div>
-  <div class="card"><strong>Overfill factor</strong><br>{{ overfill_percent }}%</div>
+  <div class="card"><strong>Batches</strong><br>{{ batch_count }}<br><a href="/batches">Beheren</a></div>
+  <div class="card"><strong>Grondstoflots</strong><br>{{ ingredient_lot_count }}<br><a href="/inventory">Beheren</a></div>
+  <div class="card"><strong>Eindproductlots</strong><br>{{ finished_lot_count }}<br><a href="/finished-goods">Beheren</a></div>
+  <div class="card"><strong>Overfill factor</strong><br>{{ overfill_percent }}%<br><a href="/settings">Aanpassen</a></div>
 </div>
-<p><a href="/batches">Ga naar batchbeheer</a> · <a href="/settings">Pas settings aan</a></p>
+<h2>Alle modules</h2>
+<p>
+  <a href="/fermenters">Gistvaten</a> ·
+  <a href="/reports">Rapporten</a> ·
+  <a href="/traceability">Traceerbaarheid</a> ·
+  <a href="/shipments">Leveringen</a> ·
+  <a href="/configuration">Configuratie</a>
+</p>
+<form method="post" action="/ui/seed">
+  <button type="submit">Demogegevens laden</button>
+</form>
 {% endblock %}
