@@ -34,6 +34,11 @@ def test_ui_stylesheet_is_served(client):
     assert response.status_code == 200
     assert "--font-display" in response.text
     assert "@media (max-width: 800px)" in response.text
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    assert "slice(0, 5)" in script.text
+    assert "data-add-row" in script.text
+    assert "data-drop-zone" in script.text
 
 
 def test_ui_ingredient_and_lot_forms(db, client):

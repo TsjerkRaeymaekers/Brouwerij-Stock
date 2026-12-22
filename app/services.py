@@ -16,6 +16,7 @@ from app.models import (
     BasislijstLine,
     BasislijstVersion,
     Batch,
+    Beer,
     Brewery,
     BatchIngredientAllocation,
     BrewDeclaration,
@@ -45,6 +46,7 @@ from app.schemas import (
     BasislijstLineCreate,
     BasislijstVersionCreate,
     BatchCreate,
+    BrewfatherRecipe,
     FermenterTransferCreate,
     FinishedGoodLotCreate,
     IncomingRow,
@@ -523,7 +525,104 @@ def extract_incoming_document(document: IncomingDocument) -> list[IncomingRow]:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI extractie heeft een ongeldig formaat") from exc
 
 
+def extract_brewfather_recipe(document: IncomingDocument) -> BrewfatherRecipe:
+    api_key = os.getenv("MISTRAL_API_KEY")
+    if not api_key:
+        raise BusinessRuleError(
+            "AI_NOT_CONFIGURED",
+            "Zet MISTRAL_API_KEY als environmentvariabele om Brewfather PDF's te lezen",
+        )
+    if document.content_type != "application/pdf":
+        raise BusinessRuleError("UNSUPPORTED_DOCUMENT", "Alleen PDF-bestanden worden ondersteund")
+    if not document.file_data:
+        raise BusinessRuleError("EMPTY_DOCUMENT", "Het geüploade PDF-bestand is leeg")
+    document_payload = {
+        "type": "document_url",
+        "document_url": f"data:application/pdf;base64,{base64.b64encode(document.file_data).decode('ascii')}",
+    }
+    prompt = (
+        "Extract a brewing recipe from this Brewfather PDF export. Return only a JSON object with "
+        "beer_name, plato, brewing_yield, source_volume_l, version_number and items. Each item in "
+        "items must contain ingredient, quantity_per_hl, unit and post_fermentation. Calculate "
+        "quantity_per_hl from the stated batch volume (quantity divided by volume in hectoliters). "
+        "If the PDF already states amounts per hectoliter, use those values. Use the unit shown in "
+        "the PDF and null for missing optional values. Do not invent values."
+    )
+    import httpx
+
+    try:
+        with httpx.Client(timeout=120) as client:
+            headers = {"Authorization": f"Bearer {api_key}"}
+            ocr_response = client.post(
+                "https://api.mistral.ai/v1/ocr",
+                headers=headers,
+                json={
+                    "model": os.getenv("MISTRAL_OCR_MODEL", "mistral-ocr-latest"),
+                    "document": document_payload,
+                },
+            )
+            ocr_response.raise_for_status()
+            ocr_payload = ocr_response.json()
+            pages = ocr_payload.get("pages", []) if isinstance(ocr_payload, dict) else []
+            if not isinstance(pages, list):
+                raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf een ongeldige OCR-response")
+            markdown = "\n\n".join(
+                page.get("markdown", "") for page in pages if isinstance(page, dict)
+            )
+            if not markdown.strip():
+                raise BusinessRuleError("AI_EXTRACTION_EMPTY", "Mistral AI gaf geen leesbare PDF-tekst")
+            chat_response = client.post(
+                "https://api.mistral.ai/v1/chat/completions",
+                headers=headers,
+                json={
+                    "model": os.getenv("MISTRAL_CHAT_MODEL", "mistral-small-latest"),
+                    "messages": [
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": markdown},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0,
+                },
+            )
+            chat_response.raise_for_status()
+            chat_payload = chat_response.json()
+    except BusinessRuleError:
+        raise
+    except httpx.HTTPError as exc:
+        raise BusinessRuleError("AI_REQUEST_FAILED", "Mistral AI kon de Brewfather PDF niet lezen") from exc
+    except (ValueError, TypeError) as exc:
+        raise BusinessRuleError("AI_REQUEST_FAILED", "Mistral AI gaf een ongeldige response") from exc
+    try:
+        content = chat_payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf geen geldige extractie") from exc
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    if not isinstance(content, str):
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf geen geldige extractie")
+    try:
+        extracted = json.loads(content)
+        if not isinstance(extracted.get("items"), list) or not extracted["items"]:
+            raise ValueError("items is leeg")
+        return BrewfatherRecipe.model_validate(extracted)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Brewfather extractie heeft een ongeldig formaat") from exc
+
+
 _ACTIVE_BASISLIJST_STATUSES = {"ACTIVE", "APPROVED"}
+
+
+def _deactivate_previous_basislijst_versions(db: Session, version: BasislijstVersion) -> None:
+    if version.status not in _ACTIVE_BASISLIJST_STATUSES:
+        return
+    db.query(BasislijstVersion).filter(
+        BasislijstVersion.beer_id == version.beer_id,
+        BasislijstVersion.id != version.id,
+        BasislijstVersion.status.in_(_ACTIVE_BASISLIJST_STATUSES),
+    ).update(
+        {BasislijstVersion.status: "INACTIVE"},
+        synchronize_session=False,
+    )
 
 
 def create_basislijst_version(db: Session, payload: BasislijstVersionCreate) -> BasislijstVersion:
@@ -531,15 +630,7 @@ def create_basislijst_version(db: Session, payload: BasislijstVersionCreate) -> 
     try:
         db.add(version)
         db.flush()
-        if version.status in _ACTIVE_BASISLIJST_STATUSES:
-            db.query(BasislijstVersion).filter(
-                BasislijstVersion.beer_id == version.beer_id,
-                BasislijstVersion.id != version.id,
-                BasislijstVersion.status.in_(_ACTIVE_BASISLIJST_STATUSES),
-            ).update(
-                {BasislijstVersion.status: "INACTIVE"},
-                synchronize_session=False,
-            )
+        _deactivate_previous_basislijst_versions(db, version)
         db.commit()
     except Exception:
         db.rollback()
@@ -577,6 +668,84 @@ def create_basislijst_lines(db: Session, payloads: list[BasislijstLineCreate]) -
     for line in lines:
         db.refresh(line)
     return lines
+
+
+def import_brewfather_recipe(
+    db: Session,
+    document: IncomingDocument,
+    payload: BrewfatherRecipe,
+    status: str = "DRAFT",
+) -> BasislijstVersion:
+    if status not in {"DRAFT", "ACTIVE", "APPROVED", "INACTIVE"}:
+        raise BusinessRuleError("INVALID_BASISLIJST_STATUS", "Ongeldige basislijststatus")
+    if not payload.items:
+        raise BusinessRuleError("EMPTY_BASISLIJST", "Het geëxtraheerde recept bevat geen grondstoffen")
+    try:
+        beer = db.query(Beer).filter(Beer.name.ilike(payload.beer_name)).first()
+        if beer is None:
+            beer = Beer(
+                name=payload.beer_name,
+                description="Geïmporteerd uit Brewfather",
+                plato=payload.plato,
+                brewing_yield=payload.brewing_yield,
+            )
+            db.add(beer)
+            db.flush()
+        version_number = payload.version_number or f"BREWFATHER-{document.id}"
+        duplicate = db.query(BasislijstVersion).filter_by(
+            beer_id=beer.id,
+            version_number=version_number,
+        ).first()
+        if duplicate:
+            version_number = f"{version_number}-{document.id}"
+        version = BasislijstVersion(
+            beer_id=beer.id,
+            version_number=version_number,
+            status=status,
+            effective_from=date.today(),
+            document_reference=f"BREWFATHER:{document.id}",
+        )
+        db.add(version)
+        db.flush()
+        _deactivate_previous_basislijst_versions(db, version)
+        for item in payload.items:
+            if dec(item.quantity_per_hl) <= 0:
+                raise BusinessRuleError("INVALID_QUANTITY", "Hoeveelheid per hl moet positief zijn")
+            ingredient = db.query(Ingredient).filter(Ingredient.name.ilike(item.ingredient)).first()
+            if ingredient is None:
+                ingredient = Ingredient(
+                    name=item.ingredient,
+                    category="RAW_MATERIAL",
+                    unit=item.unit,
+                    min_stock=0,
+                )
+                db.add(ingredient)
+                db.flush()
+            elif ingredient.unit.lower() != item.unit.lower():
+                raise BusinessRuleError(
+                    "UNIT_MISMATCH",
+                    f"Eenheid voor {ingredient.name} is {ingredient.unit}, niet {item.unit}",
+                )
+            db.add(
+                BasislijstLine(
+                    basislijst_version_id=version.id,
+                    ingredient_id=ingredient.id,
+                    quantity_per_hl=item.quantity_per_hl,
+                    unit=item.unit,
+                    post_fermentation=item.post_fermentation,
+                )
+            )
+        document.status = "IMPORTED"
+        document.error_message = None
+        db.commit()
+    except BusinessRuleError:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise BusinessRuleError("BREWFATHER_IMPORT_FAILED", "Het Brewfather-recept kon niet worden geïmporteerd") from exc
+    db.refresh(version)
+    return version
 
 
 def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:

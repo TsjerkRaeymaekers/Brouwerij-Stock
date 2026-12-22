@@ -58,6 +58,22 @@ class IncomingRow(BaseSchema):
     received_at: datetime | None = None
 
 
+class BrewfatherRecipeItem(BaseSchema):
+    ingredient: str
+    quantity_per_hl: Decimal
+    unit: str
+    post_fermentation: bool = False
+
+
+class BrewfatherRecipe(BaseSchema):
+    beer_name: str
+    plato: Decimal | None = None
+    brewing_yield: Decimal | None = None
+    source_volume_l: Decimal | None = None
+    version_number: str | None = None
+    items: list[BrewfatherRecipeItem]
+
+
 class BeerCreate(BaseSchema):
     name: str
     description: str | None = None

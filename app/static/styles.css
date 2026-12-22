@@ -485,6 +485,96 @@ ol {
   color: var(--color-muted);
 }
 
+.ingredient-combobox {
+  position: relative;
+}
+
+.ingredient-search {
+  width: 100%;
+}
+
+.ingredient-options {
+  position: absolute;
+  z-index: 30;
+  top: 100%;
+  right: 0;
+  left: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface);
+  box-shadow: 0 12px 28px rgb(51 34 25 / 18%);
+}
+
+.ingredient-options .ingredient-option {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  border-radius: 0;
+  background: #fff;
+  color: var(--color-ink);
+  font-weight: 500;
+  text-align: left;
+  transform: none;
+}
+
+.ingredient-options .ingredient-option:hover,
+.ingredient-options .ingredient-option:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-primary-dark);
+}
+
+.ingredient-option span,
+.ingredient-empty,
+.ingredient-more {
+  color: var(--color-muted);
+  font-size: 0.82rem;
+}
+
+.ingredient-empty,
+.ingredient-more {
+  padding: 0.55rem 0.65rem;
+}
+
+.drop-zone {
+  padding: 1.25rem;
+  border: 2px dashed var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface-alt);
+  text-align: center;
+}
+
+.drop-zone.dragging {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.drop-zone input {
+  max-width: 100%;
+  margin: 0 auto 0.5rem;
+}
+
+.drop-zone p {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.dynamic-actions {
+  margin: 0.75rem 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 @media (max-width: 800px) {
   .header-inner {
     flex-wrap: wrap;

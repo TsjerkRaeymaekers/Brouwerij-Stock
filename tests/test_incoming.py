@@ -116,6 +116,10 @@ def test_basislijst_forms_and_report_pages(db, client):
     assert manage_page.status_code == 200
     assert "Naam bier" in manage_page.text
     assert "Biertype" not in manage_page.text
+    assert "data-add-row" in manage_page.text
+    assert "data-ingredient-combobox" in manage_page.text
+    assert "data-drop-zone" in manage_page.text
+    assert "Brewfather" in manage_page.text
     menu = client.get("/")
     assert menu.status_code == 200
     assert "menu-group-title" in menu.text
@@ -286,10 +290,10 @@ def test_bulk_basislijst_lines_save_together(db, client):
             "ingredient_id_0": str(mout.id),
             "quantity_per_hl_0": "100",
             "unit_0": "kg",
-            "ingredient_id_1": str(hop.id),
-            "quantity_per_hl_1": "0.2",
-            "unit_1": "kg",
-            "post_fermentation_1": "true",
+            "ingredient_id_6": str(hop.id),
+            "quantity_per_hl_6": "0.2",
+            "unit_6": "kg",
+            "post_fermentation_6": "true",
         },
         follow_redirects=False,
     )
@@ -298,3 +302,137 @@ def test_bulk_basislijst_lines_save_together(db, client):
     assert len(lines) == 2
     assert {line.ingredient_id for line in lines} == {mout.id, hop.id}
     assert any(line.post_fermentation for line in lines)
+
+
+def test_brewfather_upload_without_api_key(db, client, monkeypatch):
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    response = client.post(
+        "/ui/brewfather/upload",
+        files={"file": ("brewfather.pdf", b"%PDF-1.4 test", "application/pdf")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    document = db.query(IncomingDocument).one()
+    assert document.document_type == "BREWFATHER_PDF"
+    assert document.status == "ERROR"
+    assert "AI_NOT_CONFIGURED" in document.error_message
+    assert client.get(f"/basislijsten/brewfather/{document.id}").status_code == 200
+
+
+def test_brewfather_import_creates_basislijst(db, client):
+    document = IncomingDocument(
+        document_type="BREWFATHER_PDF",
+        file_name="brewfather.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+        status="REVIEW",
+        extracted_data={
+            "recipe": {
+                "beer_name": "Brewfather Bier",
+                "plato": "12.5",
+                "brewing_yield": "85",
+                "source_volume_l": "20",
+                "version_number": "BF-1",
+                "items": [
+                    {
+                        "ingredient": "Brewfather Mout",
+                        "quantity_per_hl": "125.5",
+                        "unit": "kg",
+                        "post_fermentation": False,
+                    },
+                    {
+                        "ingredient": "Brewfather Hop",
+                        "quantity_per_hl": "100",
+                        "unit": "g",
+                        "post_fermentation": True,
+                    },
+                ],
+            }
+        },
+    )
+    db.add(document)
+    db.commit()
+    review = client.get(f"/basislijsten/brewfather/{document.id}")
+    assert review.status_code == 200
+    assert "Brewfather Bier" in review.text
+    response = client.post(
+        f"/ui/brewfather/{document.id}/import",
+        data={"status": "DRAFT"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    beer = db.query(Beer).filter_by(name="Brewfather Bier").one()
+    version = db.query(BasislijstVersion).filter_by(beer_id=beer.id).one()
+    lines = db.query(BasislijstLine).filter_by(basislijst_version_id=version.id).all()
+    assert version.status == "DRAFT"
+    assert version.document_reference == f"BREWFATHER:{document.id}"
+    assert len(lines) == 2
+    assert {line.unit for line in lines} == {"kg", "g"}
+    db.refresh(document)
+    assert document.status == "IMPORTED"
+    assert client.get(f"/basislijsten/brewfather/{document.id}").status_code == 200
+
+
+def test_brewfather_extraction_parses_recipe(monkeypatch):
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, url, **kwargs):
+            if url.endswith("/ocr"):
+                return FakeResponse({"pages": [{"markdown": "Brewfather Bier 20 l"}]})
+            return FakeResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "beer_name": "Brewfather Bier",
+                                        "plato": "12.5",
+                                        "brewing_yield": "85",
+                                        "source_volume_l": "20",
+                                        "version_number": "BF-1",
+                                        "items": [
+                                            {
+                                                "ingredient": "Brewfather Mout",
+                                                "quantity_per_hl": "125.5",
+                                                "unit": "kg",
+                                                "post_fermentation": False,
+                                            }
+                                        ],
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    document = IncomingDocument(
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+    )
+    recipe = services.extract_brewfather_recipe(document)
+    assert recipe.beer_name == "Brewfather Bier"
+    assert recipe.items[0].quantity_per_hl == Decimal("125.5")
+    assert recipe.source_volume_l == Decimal("20")

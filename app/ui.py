@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -42,6 +43,7 @@ from app.schemas import (
     BeerCreate,
     BasislijstLineCreate,
     BasislijstVersionCreate,
+    BrewfatherRecipe,
     CustomerCreate,
     FermenterCreate,
     FermenterTransferCreate,
@@ -151,6 +153,7 @@ def basislijst_manage_context(db: Session):
         "versions": versions,
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
         "bulk_rows": range(BULK_BASISLIJST_ROWS),
+        "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
         "version_rows": [
             {
                 "version": version,
@@ -167,7 +170,10 @@ def basislijst_manage_context(db: Session):
 
 def incoming_context(db: Session):
     return {
-        "documents": db.query(IncomingDocument).order_by(IncomingDocument.id.desc()).all(),
+        "documents": db.query(IncomingDocument)
+        .filter(IncomingDocument.document_type != "BREWFATHER_PDF")
+        .order_by(IncomingDocument.id.desc())
+        .all(),
         "suppliers": db.query(Supplier).order_by(Supplier.name).all(),
         "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
     }
@@ -658,10 +664,15 @@ def seed_ui(db: Session = Depends(get_db)):
 
 
 @router.get("/basislijsten", include_in_schema=False)
-def basislijsten_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+def basislijsten_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    message: str | None = None,
+    error: str | None = None,
+):
     return templates.TemplateResponse(
         "basislijsten.html",
-        {"request": request, **basislijst_manage_context(db), "error": error},
+        {"request": request, **basislijst_manage_context(db), "message": message, "error": error},
     )
 
 
@@ -736,7 +747,12 @@ def create_basislijst_line_ui(
 
 def bulk_basislijst_payloads(form, basislijst_version_id: int) -> list[BasislijstLineCreate]:
     payloads = []
-    for index in range(BULK_BASISLIJST_ROWS):
+    indices = set()
+    for key in form.keys():
+        match = re.fullmatch(r"(?:ingredient_id|quantity_per_hl)_(\d+)", key)
+        if match:
+            indices.add(int(match.group(1)))
+    for index in sorted(indices):
         ingredient_id = form.get(f"ingredient_id_{index}")
         quantity = form.get(f"quantity_per_hl_{index}")
         if not ingredient_id and not quantity:
@@ -776,6 +792,105 @@ async def create_basislijst_lines_bulk_ui(
     except BusinessRuleError as exc:
         return error_page("basislijsten.html", request, db, exc, basislijst_manage_context)
     return RedirectResponse(url="/basislijsten", status_code=303)
+
+
+def brewfather_recipe_from_document(document: IncomingDocument) -> BrewfatherRecipe | None:
+    data = (document.extracted_data or {}).get("recipe")
+    if not data:
+        return None
+    return BrewfatherRecipe.model_validate(data)
+
+
+@router.post("/ui/brewfather/upload", include_in_schema=False)
+async def upload_brewfather_pdf(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    data = await file.read()
+    filename = file.filename or "brewfather.pdf"
+    if not data or len(data) > 10 * 1024 * 1024:
+        return error_page(
+            "basislijsten.html",
+            request,
+            db,
+            BusinessRuleError("INVALID_PDF", "Bestand is leeg of groter dan 10 MB"),
+            basislijst_manage_context,
+        )
+    if file.content_type not in {"application/pdf", "application/x-pdf"} and not filename.lower().endswith(".pdf"):
+        return error_page(
+            "basislijsten.html",
+            request,
+            db,
+            BusinessRuleError("UNSUPPORTED_DOCUMENT", "Alleen PDF-bestanden worden ondersteund"),
+            basislijst_manage_context,
+        )
+    document = IncomingDocument(
+        document_type="BREWFATHER_PDF",
+        file_name=filename,
+        content_type="application/pdf",
+        file_data=data,
+        status="UPLOADED",
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+    try:
+        recipe = services.extract_brewfather_recipe(document)
+        document.extracted_data = {"recipe": recipe.model_dump(mode="json")}
+        document.status = "REVIEW"
+        document.error_message = None
+    except BusinessRuleError as exc:
+        document.status = "ERROR"
+        document.error_message = f"{exc.code}: {exc.message}"
+    db.commit()
+    return RedirectResponse(url=f"/basislijsten/brewfather/{document.id}", status_code=303)
+
+
+@router.get("/basislijsten/brewfather/{document_id}", include_in_schema=False)
+def brewfather_import_page(
+    request: Request,
+    document_id: int,
+    db: Session = Depends(get_db),
+    message: str | None = None,
+):
+    document = db.get(IncomingDocument, document_id)
+    if document is None:
+        return Response("Document not found", status_code=404)
+    try:
+        recipe = brewfather_recipe_from_document(document)
+    except ValueError:
+        recipe = None
+    return templates.TemplateResponse(
+        "brewfather_import.html",
+        {"request": request, "document": document, "recipe": recipe, "message": message},
+    )
+
+
+@router.post("/ui/brewfather/{document_id}/import", include_in_schema=False)
+def import_brewfather_pdf(
+    document_id: int,
+    status: str = Form("DRAFT"),
+    db: Session = Depends(get_db),
+):
+    document = db.get(IncomingDocument, document_id)
+    if document is None:
+        return Response("Document not found", status_code=404)
+    if document.status == "IMPORTED":
+        return RedirectResponse(url="/basislijsten", status_code=303)
+    try:
+        recipe = brewfather_recipe_from_document(document)
+        if recipe is None:
+            raise BusinessRuleError("EMPTY_EXTRACTION", "Er is geen gelezen recept om te importeren")
+        version = services.import_brewfather_recipe(db, document, recipe, status=status)
+    except BusinessRuleError as exc:
+        db.refresh(document)
+        document.status = "REVIEW"
+        document.error_message = f"{exc.code}: {exc.message}"
+        db.commit()
+        return RedirectResponse(url=f"/basislijsten/brewfather/{document.id}", status_code=303)
+    message = f"Brewfather-recept {version.beer.name if version.beer else version.version_number} is geïmporteerd"
+    return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
 
 
 @router.get("/reports/all", include_in_schema=False)
@@ -913,6 +1028,8 @@ def incoming_document_page(
     document = db.get(IncomingDocument, document_id)
     if document is None:
         return Response("Document not found", status_code=404)
+    if document.document_type == "BREWFATHER_PDF":
+        return RedirectResponse(url=f"/basislijsten/brewfather/{document.id}", status_code=303)
     items = (document.extracted_data or {}).get("items", [])
     return templates.TemplateResponse(
         "incoming_detail.html",
