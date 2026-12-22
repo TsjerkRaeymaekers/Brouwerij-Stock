@@ -127,6 +127,7 @@ def render_brew_declaration_pdf(data: dict) -> bytes:
     story = [
         Paragraph("BROUWAANGIFTE", title),
         Paragraph(_text(beer.name), body),
+        Paragraph(_text(f"Graden Plato: {data['plato'] if data['plato'] is not None else 'ONTBREEKT'}"), body),
         Paragraph(_text(data["declaration_number"]), note),
         Spacer(1, 4 * mm),
     ]
@@ -137,6 +138,13 @@ def render_brew_declaration_pdf(data: dict) -> bytes:
                     "ONVOLLEDIGE CONFIGURATIE: vul de brouwerij-, entrepot- en douanekantorgegevens aan via Configuratie.",
                     body,
                 ),
+                Spacer(1, 3 * mm),
+            ]
+        )
+    if data.get("plato_missing"):
+        story.extend(
+            [
+                Paragraph("PLATO ONTBREEKT: vul de graden Plato in via Basislijsten vóór indiening.", body),
                 Spacer(1, 3 * mm),
             ]
         )
@@ -184,7 +192,7 @@ def render_brew_declaration_pdf(data: dict) -> bytes:
                 [
                     ["Veld", "Gegevens"],
                     ["Handelsbenaming", beer.name],
-                    ["Graden Plato", beer.plato if beer.plato is not None else "—"],
+                    ["Graden Plato", data["plato"] if data["plato"] is not None else "ONTBREEKT"],
                     ["Brouwrendement", beer.brewing_yield if beer.brewing_yield is not None else "—"],
                     ["Basislijstversie", version.version_number],
                     ["Status", version.status],

@@ -1023,6 +1023,22 @@ def create_beer_ui(
     return RedirectResponse(url="/basislijsten", status_code=303)
 
 
+@router.post("/ui/beers/{beer_id}", include_in_schema=False)
+def update_beer_ui(
+    beer_id: int,
+    plato: Decimal = Form(...),
+    brewing_yield: Decimal | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    beer = db.get(Beer, beer_id)
+    if beer is None:
+        return Response("Bier not found", status_code=404)
+    beer.plato = plato
+    beer.brewing_yield = brewing_yield
+    db.commit()
+    return RedirectResponse(url="/basislijsten", status_code=303)
+
+
 @router.post("/ui/basislijst-versions", include_in_schema=False)
 def create_basislijst_version_ui(
     beer_id: int | None = Form(None),

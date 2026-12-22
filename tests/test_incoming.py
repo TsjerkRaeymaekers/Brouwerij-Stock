@@ -7,6 +7,7 @@ import httpx
 from openpyxl import Workbook
 
 from app import services
+from app.schemas import BrewfatherRecipe
 from app.models import (
     BasislijstLine,
     BasislijstVersion,
@@ -584,3 +585,35 @@ def test_ai_alias_suggestion_is_not_saved_until_confirmation(db, client, monkeyp
     alias = db.query(IngredientAlias).one()
     assert alias.ingredient_id == pils.id
     assert alias.source == "AI"
+
+
+def test_brewfather_import_updates_existing_beer_plato(db):
+    beer = Beer(name="Brewfather Bier")
+    db.add(beer)
+    db.commit()
+    document = IncomingDocument(
+        document_type="BREWFATHER_PDF",
+        file_name="brewfather.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+    )
+    db.add(document)
+    db.commit()
+    recipe = BrewfatherRecipe.model_validate(
+        {
+            "beer_name": "Brewfather Bier",
+            "plato": "12.5",
+            "brewing_yield": "85",
+            "items": [
+                {
+                    "ingredient": "Brewfather Mout",
+                    "quantity_per_hl": "125.5",
+                    "unit": "kg",
+                }
+            ],
+        }
+    )
+    services.import_brewfather_recipe(db, document, recipe)
+    db.refresh(beer)
+    assert beer.plato == Decimal("12.5")
+    assert beer.brewing_yield == Decimal("85")

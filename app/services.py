@@ -943,6 +943,11 @@ def import_brewfather_recipe(
             )
             db.add(beer)
             db.flush()
+        else:
+            if payload.plato is not None:
+                beer.plato = payload.plato
+            if payload.brewing_yield is not None:
+                beer.brewing_yield = payload.brewing_yield
         version_number = payload.version_number or f"BREWFATHER-{document.id}"
         duplicate = db.query(BasislijstVersion).filter_by(
             beer_id=beer.id,
@@ -1343,6 +1348,11 @@ def brew_declaration_data(db: Session, beer_id: int, batch_id: int | None = None
     version = _declaration_basislijst(db, beer.id, selected_batch)
     if version is None:
         raise BusinessRuleError("BASISLIJST_MISSING", "Er is geen basislijst voor deze biernaam")
+    plato = beer.plato
+    plato_source = "BEER"
+    if selected_batch is not None and selected_batch.final_plato is not None:
+        plato = selected_batch.final_plato
+        plato_source = "BATCH"
     warehouse_batch = selected_batch or (batches[0] if batches else None)
     fermenter = db.get(Fermenter, warehouse_batch.fermenter_id) if warehouse_batch else None
     warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id) if fermenter else None
@@ -1372,6 +1382,9 @@ def brew_declaration_data(db: Session, beer_id: int, batch_id: int | None = None
     return {
         "beer": beer,
         "version": version,
+        "plato": plato,
+        "plato_source": plato_source,
+        "plato_missing": plato is None,
         "batches": batches,
         "selected_batch": selected_batch,
         "brewery": brewery,

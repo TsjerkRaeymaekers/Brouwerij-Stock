@@ -375,3 +375,23 @@ def test_configuration_ui_stores_brewery_warehouse_and_customs_office(db, client
     db.expire_all()
     assert db.query(CustomsOffice).filter_by(tax_warehouse_id=warehouse.id).one().phone == "02 987 65 43"
     assert client.get("/configuration").status_code == 200
+
+
+def test_beer_plato_can_be_updated_and_used_in_declaration(db, client):
+    master = seed_master_data(db)
+    master["beer_type"].plato = None
+    db.commit()
+    response = client.post(
+        f"/ui/beers/{master['beer_type'].id}",
+        data={"plato": "12.5", "brewing_yield": "80"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    db.refresh(master["beer_type"])
+    assert master["beer_type"].plato == Decimal("12.5")
+    data = services.brew_declaration_data(db, master["beer_type"].id)
+    assert data["plato"] == Decimal("12.5")
+    assert data["plato_missing"] is False
+    page = client.get("/reports/brouwaangifte", params={"beer_id": master["beer_type"].id})
+    assert page.status_code == 200
+    assert "12.5" in page.text
