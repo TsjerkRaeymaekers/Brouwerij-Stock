@@ -33,6 +33,39 @@
   {% for ingredient in ingredients %}<tr><td>{{ ingredient.name }}</td><td>{{ ingredient.category }}</td><td>{{ ingredient.unit }}</td><td>{{ 'Ja' if ingredient.fermentable else 'Nee' }}</td><td><form class="inline-form" method="post" action="/ui/ingredients/{{ ingredient.id }}/fermentable"><input type="checkbox" name="fermentable" value="true" aria-label="Vergistbaar {{ ingredient.name }}" {% if ingredient.fermentable %}checked{% endif %}><button type="submit">Opslaan</button></form></td></tr>{% endfor %}
   </tbody>
 </table>
+<section>
+  <h2>Canonieke grondstoffen en aliassen</h2>
+  <p class="muted">Koppel leveranciersnamen zoals ‘Pilsen MD’ of ‘Chateau Pilsen’ aan één canonieke grondstof, bijvoorbeeld ‘Pilsmout’.</p>
+  <div class="cards">
+    <form method="post" action="/ui/ingredients/alias">
+      <h3>Alias handmatig toevoegen</h3>
+      <input type="hidden" name="source" value="MANUAL">
+      <label>Canonieke grondstof
+        <select name="ingredient_id" required>{% for ingredient in ingredients %}<option value="{{ ingredient.id }}">{{ ingredient.name }}</option>{% endfor %}</select>
+      </label>
+      <label>Naam op bon <input name="alias_name" required></label>
+      <label>Leverancier
+        <select name="supplier_id"><option value="">Alle leveranciers</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
+      </label>
+      <button type="submit">Alias opslaan</button>
+    </form>
+    <form method="post" action="/ui/ingredients/map-suggest">
+      <h3>AI-aliasvoorstel</h3>
+      <label>Naam op bon <input name="alias_name" required></label>
+      <label>Leverancier
+        <select name="supplier_id"><option value="">Onbekend</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
+      </label>
+      <button type="submit">Voorstel opvragen</button>
+    </form>
+  </div>
+  {% if not ai_configured %}<p class="message">Voor AI-voorstellen moet <code>MISTRAL_API_KEY</code> zijn ingesteld. Handmatig aliassen toevoegen blijft mogelijk.</p>{% endif %}
+  {% if alias_rows %}
+  <table>
+    <thead><tr><th>Canonieke grondstof</th><th>Alias</th><th>Leverancier</th><th>Bron</th></tr></thead>
+    <tbody>{% for row in alias_rows %}<tr><td>{{ row.ingredient.name if row.ingredient else row.alias.ingredient_id }}</td><td>{{ row.alias.alias_name }}</td><td>{{ row.supplier.name if row.supplier else 'Alle leveranciers' }}</td><td>{{ row.alias.source }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p>Nog geen aliassen geregistreerd.</p>{% endif %}
+</section>
 <h2>Lots en voorraad</h2>
 <table>
   <thead><tr><th>Lot</th><th>Ingrediënt</th><th>Saldo</th><th>Eenheid</th><th>Houdbaarheid</th><th>Bron document</th></tr></thead>

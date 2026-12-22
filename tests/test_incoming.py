@@ -13,9 +13,11 @@ from app.models import (
     Beer,
     IncomingDocument,
     Ingredient,
+    IngredientAlias,
     IngredientLot,
     Receipt,
     StockMovement,
+    Supplier,
 )
 
 
@@ -480,3 +482,105 @@ def test_excise_report_filters_non_fermentable_ingredients(db, client):
     consolidated = client.get("/reports/all")
     assert "Filter Mout" in consolidated.text
     assert "Filter Hop" not in consolidated.text
+
+
+def test_supplier_alias_uses_canonical_ingredient(db):
+    supplier = Supplier(name="Supplier X")
+    pils = Ingredient(name="Pilsmout", category="mout", unit="kg", fermentable=True)
+    db.add_all([supplier, pils])
+    db.flush()
+    db.add(
+        IngredientAlias(
+            ingredient_id=pils.id,
+            alias_name="Pilsen MD",
+            normalized_name=services.normalize_alias("Pilsen MD"),
+            supplier_id=supplier.id,
+            source="MANUAL",
+        )
+    )
+    db.commit()
+    assert services.canonical_ingredient_candidates(db, "Pilsen MD", supplier.id) == [pils]
+    summary = services.import_incoming_rows(
+        db,
+        [
+            {
+                "ingredient": "Pilsen MD",
+                "category": "mout",
+                "unit": "kg",
+                "lot_code": "ALIAS-LOT",
+                "quantity": "10",
+                "supplier": "Supplier X",
+            }
+        ],
+    )
+    assert summary["ingredients_created"] == 0
+    assert db.query(Ingredient).count() == 1
+    assert db.query(IngredientLot).filter_by(lot_code="ALIAS-LOT").one().ingredient_id == pils.id
+
+
+def test_ai_alias_suggestion_is_not_saved_until_confirmation(db, client, monkeypatch):
+    supplier = Supplier(name="Supplier AI")
+    pils = Ingredient(name="Pilsmout", category="mout", unit="kg", fermentable=True)
+    db.add_all([supplier, pils])
+    db.commit()
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, url, **kwargs):
+            return FakeResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {"candidates": [{"ingredient_id": pils.id, "reason": "Pilsmout"}]}
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    candidates = services.suggest_canonical_ingredients(db, "Pilsen MD", supplier.id)
+    assert [candidate.id for candidate in candidates] == [pils.id]
+    assert db.query(IngredientAlias).count() == 0
+    response = client.post(
+        "/ui/ingredients/map-suggest",
+        data={"alias_name": "Pilsen MD", "supplier_id": str(supplier.id)},
+    )
+    assert response.status_code == 200
+    assert "Pilsmout" in response.text
+    response = client.post(
+        "/ui/ingredients/alias",
+        data={
+            "ingredient_id": str(pils.id),
+            "alias_name": "Pilsen MD",
+            "supplier_id": str(supplier.id),
+            "source": "AI",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    alias = db.query(IngredientAlias).one()
+    assert alias.ingredient_id == pils.id
+    assert alias.source == "AI"

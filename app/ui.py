@@ -26,6 +26,7 @@ from app.models import (
     FinishedGoodLot,
     IncomingDocument,
     Ingredient,
+    IngredientAlias,
     IngredientLot,
     LossEvent,
     PackagingRule,
@@ -78,6 +79,16 @@ def create_record(db: Session, model, payload):
 def inventory_context(db: Session):
     return {
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
+        "suppliers": db.query(Supplier).order_by(Supplier.name).all(),
+        "alias_rows": [
+            {
+                "alias": alias,
+                "ingredient": db.get(Ingredient, alias.ingredient_id),
+                "supplier": db.get(Supplier, alias.supplier_id) if alias.supplier_id else None,
+            }
+            for alias in db.query(IngredientAlias).order_by(IngredientAlias.id.desc()).all()
+        ],
+        "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
         "lot_rows": [
             {
                 "lot": lot,
@@ -322,6 +333,51 @@ def update_ingredient_fermentable_ui(
     ingredient.fermentable = fermentable
     db.commit()
     return RedirectResponse(url="/inventory", status_code=303)
+
+
+@router.post("/ui/ingredients/alias", include_in_schema=False)
+def create_ingredient_alias_ui(
+    request: Request,
+    ingredient_id: int = Form(...),
+    alias_name: str = Form(...),
+    supplier_id: int | None = Form(None),
+    source: str = Form("MANUAL"),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.add_ingredient_alias(
+            db,
+            ingredient_id=ingredient_id,
+            alias_name=alias_name,
+            supplier_id=supplier_id,
+            source=source,
+        )
+    except BusinessRuleError as exc:
+        return error_page("inventory.html", request, db, exc, inventory_context)
+    return RedirectResponse(url="/inventory", status_code=303)
+
+
+@router.post("/ui/ingredients/map-suggest", include_in_schema=False)
+def suggest_ingredient_alias_ui(
+    request: Request,
+    alias_name: str = Form(...),
+    supplier_id: int | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        candidates = services.suggest_canonical_ingredients(db, alias_name, supplier_id)
+    except BusinessRuleError as exc:
+        return error_page("inventory.html", request, db, exc, inventory_context)
+    return templates.TemplateResponse(
+        "alias_suggestions.html",
+        {
+            "request": request,
+            "alias_name": alias_name,
+            "supplier": db.get(Supplier, supplier_id) if supplier_id else None,
+            "supplier_id": supplier_id,
+            "candidates": candidates,
+        },
+    )
 
 
 @router.post("/ui/ingredient-lots", include_in_schema=False)

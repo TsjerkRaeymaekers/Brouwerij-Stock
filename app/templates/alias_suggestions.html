@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Canonieke alias bevestigen · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Canonieke alias bevestigen</h1>
+<p><a href="/inventory">← Terug naar grondstoffen</a></p>
+<p><strong>Naam op document:</strong> {{ alias_name }}<br><strong>Leverancier:</strong> {{ supplier.name if supplier else 'Onbekend / alle leveranciers' }}</p>
+<p class="muted">Mistral AI stelt alleen bestaande canonieke grondstoffen voor. Er wordt pas een alias opgeslagen nadat je een koppeling bevestigt.</p>
+{% if candidates %}
+<table>
+  <thead><tr><th>Canonieke grondstof</th><th>Categorie</th><th>Eenheid</th><th>Actie</th></tr></thead>
+  <tbody>
+  {% for candidate in candidates %}<tr><td>{{ candidate.name }}</td><td>{{ candidate.category }}</td><td>{{ candidate.unit }}</td><td><form class="inline-form" method="post" action="/ui/ingredients/alias"><input type="hidden" name="ingredient_id" value="{{ candidate.id }}"><input type="hidden" name="alias_name" value="{{ alias_name }}"><input type="hidden" name="source" value="AI">{% if supplier_id %}<input type="hidden" name="supplier_id" value="{{ supplier_id }}">{% endif %}<button type="submit">Koppel als alias</button></form></td></tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Geen betrouwbare canonieke match gevonden. Je kunt de alias handmatig toevoegen via de grondstoffiches.</p>
+{% endif %}
+{% endblock %}

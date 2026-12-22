@@ -1,4 +1,4 @@
-from app.models import Batch, FinishedGoodLot, Ingredient, IngredientLot
+from app.models import Batch, FinishedGoodLot, Ingredient, IngredientAlias, IngredientLot
 from app.seed import seed_demo
 
 
@@ -62,3 +62,11 @@ def test_ui_ingredient_and_lot_forms(db, client):
     assert response.status_code == 303
     lot = db.query(IngredientLot).filter_by(lot_code="UI-LOT-001").one()
     assert lot.ingredient_id == ingredient.id
+    response = client.post(
+        "/ui/ingredients/alias",
+        data={"ingredient_id": str(ingredient.id), "alias_name": "UI Pilsen", "source": "MANUAL"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert db.query(IngredientAlias).count() == 1
+    assert client.get("/inventory").status_code == 200

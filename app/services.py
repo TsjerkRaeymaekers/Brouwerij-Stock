@@ -3,6 +3,8 @@ import csv
 import io
 import json
 import os
+import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 
@@ -29,6 +31,7 @@ from app.models import (
     FermenterTransfer,
     IncomingDocument,
     Ingredient,
+    IngredientAlias,
     IngredientLot,
     LossEvent,
     PackagingRule,
@@ -256,6 +259,152 @@ def fermentable_for_category(category: str, name: str = "") -> bool:
     return any(word in text for word in _FERMENTABLE_CATEGORY_WORDS)
 
 
+def normalize_alias(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value or "").casefold()
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", normalized).split())
+
+
+def canonical_ingredient_candidates(
+    db: Session,
+    raw_name: str,
+    supplier_id: int | None = None,
+) -> list[Ingredient]:
+    normalized = normalize_alias(raw_name)
+    if not normalized:
+        return []
+    ingredients = db.query(Ingredient).all()
+    canonical = [ingredient for ingredient in ingredients if normalize_alias(ingredient.name) == normalized]
+    if canonical:
+        return canonical
+    matches = []
+    aliases = db.query(IngredientAlias).filter_by(normalized_name=normalized).all()
+    for alias in aliases:
+        if supplier_id is None:
+            if alias.supplier_id is not None:
+                continue
+        elif alias.supplier_id not in (None, supplier_id):
+            continue
+        ingredient = db.get(Ingredient, alias.ingredient_id)
+        if ingredient and ingredient not in matches:
+            matches.append(ingredient)
+    return matches
+
+
+def add_ingredient_alias(
+    db: Session,
+    ingredient_id: int,
+    alias_name: str,
+    supplier_id: int | None = None,
+    source: str = "MANUAL",
+) -> IngredientAlias:
+    if source not in {"MANUAL", "AI"}:
+        raise BusinessRuleError("INVALID_ALIAS_SOURCE", "Ongeldige aliasbron")
+    ingredient = db.get(Ingredient, ingredient_id)
+    if ingredient is None:
+        raise BusinessRuleError("INGREDIENT_NOT_FOUND", "Canonieke grondstof bestaat niet")
+    if supplier_id is not None and db.get(Supplier, supplier_id) is None:
+        raise BusinessRuleError("SUPPLIER_NOT_FOUND", "Leverancier bestaat niet")
+    normalized = normalize_alias(alias_name)
+    if not normalized:
+        raise BusinessRuleError("INVALID_ALIAS", "Aliasnaam is leeg")
+    for other in db.query(Ingredient).all():
+        if other.id != ingredient.id and normalize_alias(other.name) == normalized:
+            raise BusinessRuleError(
+                "ALIAS_CONFLICT",
+                f"{alias_name} is al de canonieke naam van {other.name}",
+            )
+    for alias in db.query(IngredientAlias).filter_by(normalized_name=normalized).all():
+        if supplier_id is None:
+            applies = alias.supplier_id is None
+        else:
+            applies = alias.supplier_id in (None, supplier_id)
+        if not applies:
+            continue
+        if alias.ingredient_id == ingredient.id:
+            return alias
+        raise BusinessRuleError(
+            "ALIAS_CONFLICT",
+            f"{alias_name} is al gekoppeld aan een andere canonieke grondstof",
+        )
+    alias = IngredientAlias(
+        ingredient_id=ingredient.id,
+        alias_name=alias_name.strip(),
+        normalized_name=normalized,
+        supplier_id=supplier_id,
+        source=source,
+    )
+    db.add(alias)
+    db.commit()
+    db.refresh(alias)
+    return alias
+
+
+def suggest_canonical_ingredients(
+    db: Session,
+    raw_name: str,
+    supplier_id: int | None = None,
+) -> list[Ingredient]:
+    exact = canonical_ingredient_candidates(db, raw_name, supplier_id)
+    if exact:
+        return exact[:5]
+    api_key = os.getenv("MISTRAL_API_KEY")
+    if not api_key:
+        raise BusinessRuleError(
+            "AI_NOT_CONFIGURED",
+            "Zet MISTRAL_API_KEY als environmentvariabele voor AI-aliasvoorstellen",
+        )
+    ingredients = db.query(Ingredient).all()
+    if not ingredients:
+        return []
+    catalog = [
+        {
+            "id": ingredient.id,
+            "name": ingredient.name,
+            "aliases": [alias.alias_name for alias in ingredient.aliases],
+        }
+        for ingredient in ingredients
+    ]
+    supplier = db.get(Supplier, supplier_id) if supplier_id else None
+    prompt = (
+        "Map this supplier raw-material name to canonical brewery ingredients. "
+        "Return only JSON with a candidates array containing at most 5 objects with "
+        "ingredient_id and reason. Use only IDs from the catalog and do not invent IDs. "
+        "If there is no reliable match, return an empty candidates array. "
+        f"Supplier: {supplier.name if supplier else 'unknown'}. Raw material name: {raw_name}. "
+        f"Canonical catalog: {json.dumps(catalog, ensure_ascii=False)}"
+    )
+    import httpx
+
+    try:
+        with httpx.Client(timeout=60) as client:
+            response = client.post(
+                "https://api.mistral.ai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": os.getenv("MISTRAL_CHAT_MODEL", "mistral-small-latest"),
+                    "messages": [{"role": "user", "content": prompt}],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except httpx.HTTPError as exc:
+        raise BusinessRuleError("AI_REQUEST_FAILED", "Mistral AI kon geen aliasvoorstel maken") from exc
+    try:
+        content = payload["choices"][0]["message"]["content"]
+        extracted = json.loads(content)
+        candidates = extracted["candidates"]
+        if not isinstance(candidates, list):
+            raise ValueError("candidates is geen lijst")
+        ids = [int(candidate["ingredient_id"]) for candidate in candidates]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Ongeldig AI-aliasvoorstel") from exc
+    by_id = {ingredient.id: ingredient for ingredient in ingredients}
+    return [by_id[ingredient_id] for ingredient_id in ids if ingredient_id in by_id][:5]
+
+
 _IMPORT_FIELD_ALIASES = {
     "ingredient": ("ingredient", "grondstof", "name", "naam", "product"),
     "category": ("category", "categorie"),
@@ -390,7 +539,26 @@ def import_incoming_rows(db: Session, rows: list[IncomingRow], document: Incomin
             db.flush()
         for raw_row in rows:
             row = raw_row if isinstance(raw_row, IncomingRow) else IncomingRow.model_validate(raw_row)
-            ingredient = db.query(Ingredient).filter(Ingredient.name.ilike(row.ingredient)).first()
+            supplier = None
+            if document is not None and document.supplier_id:
+                supplier = db.get(Supplier, document.supplier_id)
+            if row.supplier:
+                supplier = db.query(Supplier).filter(Supplier.name.ilike(row.supplier)).first()
+                if supplier is None:
+                    supplier = Supplier(name=row.supplier)
+                    db.add(supplier)
+                    db.flush()
+            candidates = canonical_ingredient_candidates(
+                db,
+                row.ingredient,
+                supplier.id if supplier else None,
+            )
+            if len(candidates) > 1:
+                raise BusinessRuleError(
+                    "AMBIGUOUS_INGREDIENT",
+                    f"Meerdere canonieke grondstoffen passen op {row.ingredient}; kies er handmatig één",
+                )
+            ingredient = candidates[0] if candidates else None
             if ingredient is None:
                 ingredient = Ingredient(
                     name=row.ingredient,
@@ -407,15 +575,6 @@ def import_incoming_rows(db: Session, rows: list[IncomingRow], document: Incomin
                     "UNIT_MISMATCH",
                     f"Eenheid voor {ingredient.name} is {ingredient.unit}, niet {row.unit}",
                 )
-            supplier = None
-            if document is not None and document.supplier_id:
-                supplier = db.get(Supplier, document.supplier_id)
-            if row.supplier:
-                supplier = db.query(Supplier).filter(Supplier.name.ilike(row.supplier)).first()
-                if supplier is None:
-                    supplier = Supplier(name=row.supplier)
-                    db.add(supplier)
-                    db.flush()
             lot = db.query(IngredientLot).filter_by(
                 ingredient_id=ingredient.id,
                 lot_code=row.lot_code,
@@ -752,7 +911,13 @@ def import_brewfather_recipe(
         for item in payload.items:
             if dec(item.quantity_per_hl) <= 0:
                 raise BusinessRuleError("INVALID_QUANTITY", "Hoeveelheid per hl moet positief zijn")
-            ingredient = db.query(Ingredient).filter(Ingredient.name.ilike(item.ingredient)).first()
+            candidates = canonical_ingredient_candidates(db, item.ingredient)
+            if len(candidates) > 1:
+                raise BusinessRuleError(
+                    "AMBIGUOUS_INGREDIENT",
+                    f"Meerdere canonieke grondstoffen passen op {item.ingredient}",
+                )
+            ingredient = candidates[0] if candidates else None
             if ingredient is None:
                 ingredient = Ingredient(
                     name=item.ingredient,

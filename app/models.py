@@ -83,6 +83,7 @@ class Ingredient(Base):
     unit = Column(String(20), nullable=False)
     min_stock = Column(Numeric(14, 6), nullable=False, default=0)
     fermentable = Column(Boolean, nullable=False, default=False)
+    aliases = relationship("IngredientAlias", back_populates="ingredient", cascade="all, delete-orphan")
 
 
 class Supplier(Base):
@@ -90,6 +91,19 @@ class Supplier(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(200), nullable=False)
     address = Column(String(500))
+
+
+class IngredientAlias(Base):
+    __tablename__ = "ingredient_aliases"
+    id = Column(Integer, primary_key=True)
+    ingredient_id = Column(ForeignKey("ingredients.id"), nullable=False)
+    alias_name = Column(String(200), nullable=False)
+    normalized_name = Column(String(200), nullable=False)
+    supplier_id = Column(ForeignKey("suppliers.id"))
+    source = Column(String(30), nullable=False, default="MANUAL")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    ingredient = relationship("Ingredient", back_populates="aliases")
+    supplier = relationship("Supplier")
 
 
 class IncomingDocument(Base):
