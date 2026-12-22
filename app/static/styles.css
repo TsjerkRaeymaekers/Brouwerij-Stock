@@ -344,6 +344,22 @@ form button {
   margin-top: 0.25rem;
 }
 
+.inline-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.inline-form button {
+  min-height: 2.2rem;
+  margin: 0;
+  padding: 0.35rem 0.65rem;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

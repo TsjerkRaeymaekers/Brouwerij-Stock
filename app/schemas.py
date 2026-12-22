@@ -44,6 +44,7 @@ class IngredientCreate(BaseSchema):
     category: str
     unit: str
     min_stock: Decimal = Decimal("0")
+    fermentable: bool = False
 
 
 class IncomingRow(BaseSchema):

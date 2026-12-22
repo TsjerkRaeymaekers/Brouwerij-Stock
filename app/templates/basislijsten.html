@@ -81,8 +81,8 @@
   <h3>{{ row.beer.name }} — versie {{ row.version.version_number }} ({{ row.version.status }})</h3>
   <p>Van kracht vanaf {{ row.version.effective_from }}{% if row.version.effective_to %} tot {{ row.version.effective_to }}{% endif %}{% if row.version.document_reference %} · {{ row.version.document_reference }}{% endif %} · <a href="/reports/basislijst?version_id={{ row.version.id }}">Rapport</a></p>
   <table>
-    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
-    <tbody>{% for line in row.lines %}<tr><td>{{ line.ingredient.name if line.ingredient else line.line.ingredient_id }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Ja' if line.line.post_fermentation else 'Nee' }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th><th>Accijns</th></tr></thead>
+    <tbody>{% for line in row.lines %}<tr><td>{{ line.ingredient.name if line.ingredient else line.line.ingredient_id }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Ja' if line.line.post_fermentation else 'Nee' }}</td><td>{{ 'Ja' if line.ingredient and line.ingredient.fermentable else 'Nee' }}</td></tr>{% endfor %}</tbody>
   </table>
 </section>
 {% else %}

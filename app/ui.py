@@ -148,23 +148,29 @@ def reports_context(db: Session):
 
 def basislijst_manage_context(db: Session):
     versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id.desc()).all()
+    version_rows = []
+    for version in versions:
+        lines = [
+            {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
+            for line in version.lines
+        ]
+        version_rows.append(
+            {
+                "version": version,
+                "beer": db.get(Beer, version.beer_id),
+                "lines": lines,
+                "excise_lines": [
+                    row for row in lines if row["ingredient"] and row["ingredient"].fermentable
+                ],
+            }
+        )
     return {
         "beers": db.query(Beer).order_by(Beer.name).all(),
         "versions": versions,
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
         "bulk_rows": range(BULK_BASISLIJST_ROWS),
         "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
-        "version_rows": [
-            {
-                "version": version,
-                "beer": db.get(Beer, version.beer_id),
-                "lines": [
-                    {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
-                    for line in version.lines
-                ],
-            }
-            for version in versions
-        ],
+        "version_rows": version_rows,
     }
 
 
@@ -199,6 +205,10 @@ def all_reports_context(db: Session):
 def basislijst_context(db: Session, version_id: int | None):
     versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id).all()
     selected = db.get(BasislijstVersion, version_id) if version_id else (versions[0] if versions else None)
+    selected_lines = [
+        {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
+        for line in selected.lines
+    ] if selected else []
     return {
         "version_rows": [
             {"version": version, "beer": db.get(Beer, version.beer_id)}
@@ -206,12 +216,10 @@ def basislijst_context(db: Session, version_id: int | None):
         ],
         "selected": selected,
         "beer": db.get(Beer, selected.beer_id) if selected else None,
-        "selected_lines": [
-            {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
-            for line in selected.lines
-        ]
-        if selected
-        else [],
+        "selected_lines": selected_lines,
+        "excise_lines": [
+            row for row in selected_lines if row["ingredient"] and row["ingredient"].fermentable
+        ],
     }
 
 
@@ -282,13 +290,38 @@ def create_ingredient_ui(
     category: str = Form(...),
     unit: str = Form(...),
     min_stock: Decimal = Form(0),
+    fermentable: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     try:
-        create_record(db, Ingredient, IngredientCreate(name=name, category=category, unit=unit, min_stock=min_stock))
+        create_record(
+            db,
+            Ingredient,
+            IngredientCreate(
+                name=name,
+                category=category,
+                unit=unit,
+                min_stock=min_stock,
+                fermentable=fermentable,
+            ),
+        )
         return RedirectResponse(url="/inventory", status_code=303)
     except BusinessRuleError as exc:
         return error_page("inventory.html", request, db, exc, inventory_context)
+
+
+@router.post("/ui/ingredients/{ingredient_id}/fermentable", include_in_schema=False)
+def update_ingredient_fermentable_ui(
+    ingredient_id: int,
+    fermentable: bool = Form(False),
+    db: Session = Depends(get_db),
+):
+    ingredient = db.get(Ingredient, ingredient_id)
+    if ingredient is None:
+        return Response("Ingredient not found", status_code=404)
+    ingredient.fermentable = fermentable
+    db.commit()
+    return RedirectResponse(url="/inventory", status_code=303)
 
 
 @router.post("/ui/ingredient-lots", include_in_schema=False)

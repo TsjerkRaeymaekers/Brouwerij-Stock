@@ -97,7 +97,7 @@ def test_basislijst_forms_and_report_pages(db, client):
     )
     assert response.status_code == 303, response.text
     version = db.query(BasislijstVersion).filter_by(version_number="V1").one()
-    ingredient = Ingredient(name="Testmout", category="mout", unit="kg", min_stock=0)
+    ingredient = Ingredient(name="Testmout", category="mout", unit="kg", min_stock=0, fermentable=True)
     db.add(ingredient)
     db.commit()
     response = client.post(
@@ -436,3 +436,47 @@ def test_brewfather_extraction_parses_recipe(monkeypatch):
     assert recipe.beer_name == "Brewfather Bier"
     assert recipe.items[0].quantity_per_hl == Decimal("125.5")
     assert recipe.source_volume_l == Decimal("20")
+
+
+def test_excise_report_filters_non_fermentable_ingredients(db, client):
+    beer = Beer(name="Filterbier")
+    db.add(beer)
+    db.flush()
+    version = BasislijstVersion(
+        beer_id=beer.id,
+        version_number="V1",
+        status="ACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    db.add(version)
+    db.flush()
+    malt = Ingredient(name="Filter Mout", category="mout", unit="kg", fermentable=True)
+    hop = Ingredient(name="Filter Hop", category="hop", unit="g", fermentable=False)
+    db.add_all([malt, hop])
+    db.flush()
+    db.add_all(
+        [
+            BasislijstLine(
+                basislijst_version_id=version.id,
+                ingredient_id=malt.id,
+                quantity_per_hl=100,
+                unit="kg",
+            ),
+            BasislijstLine(
+                basislijst_version_id=version.id,
+                ingredient_id=hop.id,
+                quantity_per_hl=100,
+                unit="g",
+            ),
+        ]
+    )
+    db.commit()
+    manage_page = client.get("/basislijsten")
+    assert "Filter Mout" in manage_page.text
+    assert "Filter Hop" in manage_page.text
+    report = client.get(f"/reports/basislijst?version_id={version.id}")
+    assert "Filter Mout" in report.text
+    assert "Filter Hop" not in report.text
+    consolidated = client.get("/reports/all")
+    assert "Filter Mout" in consolidated.text
+    assert "Filter Hop" not in consolidated.text

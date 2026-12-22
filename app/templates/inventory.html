@@ -9,6 +9,7 @@
   <label>Categorie <input name="category" required></label>
   <label>Eenheid <input name="unit" required></label>
   <label>Minimale voorraad <input name="min_stock" type="number" step="0.000001" value="0"></label>
+  <label><input name="fermentable" type="checkbox" value="true"> Vergistbaar / telt mee voor accijns</label>
   <button type="submit">Ingrediënt opslaan</button>
 </form>
 <form method="post" action="/ui/ingredient-lots">
@@ -24,6 +25,14 @@
   <label>Houdbaarheidsdatum <input name="expiry_date" type="date"></label>
   <button type="submit">Ontvangst registreren</button>
 </form>
+<h2>Grondstof fiches</h2>
+<p class="muted">Alleen grondstoffen die als vergistbaar zijn gemarkeerd, verschijnen in het accijnsrapport.</p>
+<table>
+  <thead><tr><th>Grondstof</th><th>Categorie</th><th>Eenheid</th><th>Vergistbaar / accijns</th><th>Actie</th></tr></thead>
+  <tbody>
+  {% for ingredient in ingredients %}<tr><td>{{ ingredient.name }}</td><td>{{ ingredient.category }}</td><td>{{ ingredient.unit }}</td><td>{{ 'Ja' if ingredient.fermentable else 'Nee' }}</td><td><form class="inline-form" method="post" action="/ui/ingredients/{{ ingredient.id }}/fermentable"><input type="checkbox" name="fermentable" value="true" aria-label="Vergistbaar {{ ingredient.name }}" {% if ingredient.fermentable %}checked{% endif %}><button type="submit">Opslaan</button></form></td></tr>{% endfor %}
+  </tbody>
+</table>
 <h2>Lots en voorraad</h2>
 <table>
   <thead><tr><th>Lot</th><th>Ingrediënt</th><th>Saldo</th><th>Eenheid</th><th>Houdbaarheid</th><th>Bron document</th></tr></thead>

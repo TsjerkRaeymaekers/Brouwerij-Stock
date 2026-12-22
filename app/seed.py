@@ -80,7 +80,13 @@ def seed_demo(db: Session) -> None:
     ]:
         ingredient = db.query(Ingredient).filter_by(name=name).first()
         if ingredient is None:
-            ingredient = Ingredient(name=name, category=category, unit=unit, min_stock=0)
+            ingredient = Ingredient(
+                name=name,
+                category=category,
+                unit=unit,
+                min_stock=0,
+                fermentable=services.fermentable_for_category(category, name),
+            )
             db.add(ingredient)
             db.flush()
         ingredients[name] = ingredient

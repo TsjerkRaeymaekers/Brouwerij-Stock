@@ -14,12 +14,13 @@
   </tbody></table>
 </section>
 <section>
-  <h2>2. Basislijsten / receptuur per biersoort</h2>
+  <h2>2. Accijnsbasislijsten / vergistbare grondstoffen</h2>
+  <p class="muted">Alleen vergistbare ingrediënten; de volledige receptuur staat in Basislijsten.</p>
   {% for row in version_rows %}
   <h3>{{ row.beer.name }} — {{ row.version.version_number }} ({{ row.version.status }})</h3>
   <p>Graden Plato: {{ row.beer.plato or '—' }} · Van kracht vanaf {{ row.version.effective_from }}</p>
   <table><thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Aard / na gisting</th></tr></thead><tbody>
-  {% for line in row.lines %}<tr><td>{{ line.ingredient.name if line.ingredient else line.line.ingredient_id }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Toevoeging na gisting' if line.line.post_fermentation else 'Mout / hoofdgisting' }}</td></tr>{% endfor %}
+  {% for line in row.excise_lines %}<tr><td>{{ line.ingredient.name }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Toevoeging na gisting' if line.line.post_fermentation else 'Vergistbare grondstof' }}</td></tr>{% endfor %}
   </tbody></table>
   {% else %}<p>Geen basislijsten geregistreerd.</p>{% endfor %}
 </section>

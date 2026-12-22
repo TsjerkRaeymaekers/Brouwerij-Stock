@@ -82,6 +82,7 @@ class Ingredient(Base):
     category = Column(String(100), nullable=False)
     unit = Column(String(20), nullable=False)
     min_stock = Column(Numeric(14, 6), nullable=False, default=0)
+    fermentable = Column(Boolean, nullable=False, default=False)
 
 
 class Supplier(Base):

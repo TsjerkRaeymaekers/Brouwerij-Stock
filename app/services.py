@@ -216,6 +216,46 @@ def receive_ingredient_lot(db: Session, payload: IngredientLotCreate) -> Ingredi
     return lot
 
 
+_FERMENTABLE_CATEGORY_WORDS = (
+    "mout",
+    "malt",
+    "suiker",
+    "sugar",
+    "fruit",
+    "graan",
+    "grain",
+    "glucose",
+    "honing",
+    "honey",
+    "candi",
+    "zetmeel",
+    "starch",
+)
+_NON_FERMENTABLE_CATEGORY_WORDS = (
+    "hop",
+    "gist",
+    "yeast",
+    "water",
+    "klaring",
+    "finings",
+    "bentoniet",
+    "gelatine",
+    "vislijm",
+    "zout",
+    "salt",
+    "mineraal",
+    "mineral",
+    "filter",
+)
+
+
+def fermentable_for_category(category: str, name: str = "") -> bool:
+    text = f"{category or ''} {name or ''}".lower()
+    if any(word in text for word in _NON_FERMENTABLE_CATEGORY_WORDS):
+        return False
+    return any(word in text for word in _FERMENTABLE_CATEGORY_WORDS)
+
+
 _IMPORT_FIELD_ALIASES = {
     "ingredient": ("ingredient", "grondstof", "name", "naam", "product"),
     "category": ("category", "categorie"),
@@ -357,6 +397,7 @@ def import_incoming_rows(db: Session, rows: list[IncomingRow], document: Incomin
                     category=row.category or "RAW_MATERIAL",
                     unit=row.unit,
                     min_stock=0,
+                    fermentable=fermentable_for_category(row.category, row.ingredient),
                 )
                 db.add(ingredient)
                 db.flush()
@@ -718,6 +759,7 @@ def import_brewfather_recipe(
                     category="RAW_MATERIAL",
                     unit=item.unit,
                     min_stock=0,
+                    fermentable=fermentable_for_category("RAW_MATERIAL", item.ingredient),
                 )
                 db.add(ingredient)
                 db.flush()
