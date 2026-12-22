@@ -46,6 +46,24 @@ class TaxWarehouse(Base):
     valid_to = Column(Date)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     brewery = relationship("Brewery", back_populates="tax_warehouses")
+    customs_office = relationship(
+        "CustomsOffice",
+        back_populates="tax_warehouse",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class CustomsOffice(Base):
+    __tablename__ = "customs_offices"
+    id = Column(Integer, primary_key=True)
+    tax_warehouse_id = Column(ForeignKey("tax_warehouses.id"), nullable=False, unique=True)
+    name = Column(String(200), nullable=False)
+    address = Column(String(500), nullable=False)
+    phone = Column(String(100))
+    email = Column(String(200))
+    reference = Column(String(100))
+    tax_warehouse = relationship("TaxWarehouse", back_populates="customs_office")
 
 
 class StorageLocation(Base):

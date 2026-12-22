@@ -1,19 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Batches · Brouwerij Stock{% endblock %}
+{% block title %}Batchplanning · Brouwerij Stock{% endblock %}
 {% block content %}
-<h1>Batches</h1>
+<h1>Batchplanning</h1>
+<p>Plan een toekomstige brouwsel met de biernaam en actieve basislijst. Inplannen wijzigt nog geen voorraad en start geen productie.</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-<form method="post" action="/ui/batches">
-  <h2>Nieuwe batch</h2>
+<div class="page-actions">
+  <a class="button" href="/reports/brouwaangifte">Brouwaangifte en planning</a>
+  <a href="/basislijsten">Basislijsten beheren</a>
+</div>
+<form method="post" action="/ui/batches/plan">
+  <h2>Nieuwe batch inplannen</h2>
   <label>Batchnummer <input name="batch_number" required></label>
   <label>Naam bier
-    <select name="beer_id" required>
+    <select name="beer_id" required data-beer-select>
       {% for beer in beers %}<option value="{{ beer.id }}">{{ beer.name }}</option>{% endfor %}
     </select>
   </label>
   <label>Basislijstversie
-    <select name="basislijst_version_id" required>
-      {% for version in versions %}<option value="{{ version.id }}">{{ version.version_number }}</option>{% endfor %}
+    <select name="basislijst_version_id" required data-basislijst-select>
+      {% for version in versions %}<option value="{{ version.id }}" data-beer-id="{{ version.beer_id }}">{{ version.beer.name if version.beer else version.beer_id }} — {{ version.version_number }} ({{ version.status }})</option>{% endfor %}
     </select>
   </label>
   <label>Gistvat
@@ -21,15 +26,34 @@
       {% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }} ({{ fermenter.capacity_l }} l)</option>{% endfor %}
     </select>
   </label>
-  <label>Gepland volume (hl) <input name="planned_volume_hl" type="number" step="0.001" required></label>
-  <label>Productiedatum <input name="production_date" type="date" required></label>
-  <button type="submit">Batch aanmaken</button>
+  <label>Gepland volume (hl) <input name="planned_volume_hl" type="number" min="0.001" step="0.001" required></label>
+  <label>Geplande productiedatum <input name="production_date" type="date" required></label>
+  <button type="submit">Batch inplannen</button>
+  <button type="submit" formaction="/ui/batches">Direct in productie starten</button>
 </form>
-<h2>Bestaande batches</h2>
-<table>
-  <thead><tr><th>Batch</th><th>Volume hl</th><th>Status</th><th>Productiedatum</th></tr></thead>
-  <tbody>
-  {% for batch in batches %}<tr><td>{{ batch.batch_number }}</td><td>{{ batch.planned_volume_hl }}</td><td>{{ batch.status }}</td><td>{{ batch.production_date }}</td></tr>{% endfor %}
-  </tbody>
-</table>
+<section>
+  <h2>Batches en planning</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Batch</th><th>Naam bier</th><th>Gistvat</th><th>Volume hl</th><th>Productiedatum</th><th>Status</th><th>Actie</th></tr></thead>
+      <tbody>
+      {% for batch in batches %}<tr>
+        <td>{{ batch.batch_number }}</td>
+        <td>{{ batch.beer.name if batch.beer else batch.beer_id }}</td>
+        <td>{{ fermenter_names.get(batch.fermenter_id, batch.fermenter_id) }}</td>
+        <td>{{ batch.planned_volume_hl }}</td>
+        <td>{{ batch.production_date }}</td>
+        <td>{{ batch.status }}</td>
+        <td>
+          {% if batch.status == 'PLANNED' %}
+          <form class="inline-form" method="post" action="/ui/batches/{{ batch.id }}/start">
+            <button type="submit">Start productie</button>
+          </form>
+          {% else %}—{% endif %}
+        </td>
+      </tr>{% else %}<tr><td colspan="7">Nog geen batches.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

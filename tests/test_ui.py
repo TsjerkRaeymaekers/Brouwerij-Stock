@@ -17,6 +17,8 @@ def test_seed_and_ui_pages(db, client):
         "/reports",
         "/reports/all",
         "/reports/basislijst",
+        "/reports/brouwaangifte",
+        "/reports/verliezen",
         "/reports/ac4",
         "/traceability",
         "/shipments",

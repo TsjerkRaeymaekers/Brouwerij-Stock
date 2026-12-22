@@ -44,7 +44,9 @@ from app.schemas import (
     BeerCreate,
     BasislijstLineCreate,
     BasislijstVersionCreate,
+    BreweryCreate,
     BrewfatherRecipe,
+    CustomsOfficeCreate,
     CustomerCreate,
     FermenterCreate,
     FermenterTransferCreate,
@@ -57,11 +59,13 @@ from app.schemas import (
     ReleaseCreate,
     ShipmentCreate,
     ShipmentLineCreate,
+    TaxWarehouseCreate,
     WipLossCreate,
     ExciseRateVersionCreate,
 )
 from app.seed import seed_demo
 from app.services import BusinessRuleError
+from app.pdf import render_brew_declaration_pdf
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -74,6 +78,10 @@ def create_record(db: Session, model, payload):
     db.commit()
     db.refresh(obj)
     return obj
+
+
+def form_boolean(value) -> bool:
+    return str(value).strip().lower() in {"1", "true", "on", "yes", "ja"}
 
 
 def inventory_context(db: Session):
@@ -271,12 +279,77 @@ def shipments_context(db: Session):
 
 
 def configuration_context(db: Session):
+    warehouse_rows = [
+        {
+            "warehouse": warehouse,
+            "brewery": db.get(Brewery, warehouse.brewery_id),
+            "customs_office": warehouse.customs_office,
+        }
+        for warehouse in db.query(TaxWarehouse).order_by(TaxWarehouse.id).all()
+    ]
     return {
+        "breweries": db.query(Brewery).order_by(Brewery.name).all(),
+        "warehouse_rows": warehouse_rows,
         "packaging_types": db.query(PackagingType).order_by(PackagingType.name).all(),
         "packaging_rules": db.query(PackagingRule).order_by(PackagingRule.id.desc()).all(),
         "rates": db.query(ExciseRateVersion).order_by(ExciseRateVersion.id.desc()).all(),
         "categories": db.query(PlatoCategory).order_by(PlatoCategory.min_plato).all(),
     }
+
+
+def brew_declaration_context(db: Session, beer_id: int | None = None, batch_id: int | None = None):
+    if beer_id is None and batch_id is not None:
+        batch = db.get(Batch, batch_id)
+        beer_id = batch.beer_id if batch else None
+    beers = db.query(Beer).order_by(Beer.name).all()
+    selected_beer = db.get(Beer, beer_id) if beer_id is not None else None
+    data = None
+    error = None
+    if beer_id is not None and selected_beer is None:
+        error = "BEER_NOT_FOUND: Bier bestaat niet"
+    elif selected_beer is not None:
+        try:
+            data = services.brew_declaration_data(db, selected_beer.id, batch_id)
+        except BusinessRuleError as exc:
+            error = f"{exc.code}: {exc.message}"
+    planned_rows = [
+        {
+            "batch": batch,
+            "beer": db.get(Beer, batch.beer_id),
+            "fermenter": db.get(Fermenter, batch.fermenter_id),
+        }
+        for batch in db.query(Batch)
+        .filter(Batch.status == "PLANNED", Batch.production_date >= date.today())
+        .order_by(Batch.production_date, Batch.id)
+        .all()
+    ]
+    declaration_rows = [
+        {
+            "declaration": declaration,
+            "batch": db.get(Batch, declaration.batch_id),
+        }
+        for declaration in db.query(BrewDeclaration).order_by(BrewDeclaration.id.desc()).all()
+    ]
+    return {
+        "beers": beers,
+        "selected_beer": selected_beer,
+        "declaration": data,
+        "planned_rows": planned_rows,
+        "declaration_rows": declaration_rows,
+        "error": error,
+    }
+
+
+def losses_context(db: Session):
+    rows = [
+        {
+            "loss": loss,
+            "batch": db.get(Batch, loss.batch_id) if loss.batch_id else None,
+            "fermenter": db.get(Fermenter, loss.fermenter_id) if loss.fermenter_id else None,
+        }
+        for loss in db.query(LossEvent).order_by(LossEvent.reported_at.desc(), LossEvent.id.desc()).all()
+    ]
+    return {"loss_rows": rows}
 
 
 def error_page(template: str, request: Request, db: Session, exc: BusinessRuleError, context_func, **kwargs):
@@ -554,6 +627,62 @@ def reports_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse("reports.html", {"request": request, **reports_context(db)})
 
 
+@router.get("/reports/brouwaangifte", include_in_schema=False)
+def brew_declaration_page(
+    request: Request,
+    beer_id: int | None = None,
+    batch_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    return templates.TemplateResponse(
+        "brouwaangifte.html",
+        {"request": request, **brew_declaration_context(db, beer_id, batch_id)},
+    )
+
+
+@router.get("/reports/brouwaangifte/pdf", include_in_schema=False)
+def brew_declaration_pdf(
+    beer_id: int | None = None,
+    batch_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    selected_batch = db.get(Batch, batch_id) if batch_id is not None else None
+    if beer_id is None and selected_batch is not None:
+        beer_id = selected_batch.beer_id
+    if beer_id is None:
+        first_planned = (
+            db.query(Batch)
+            .filter(Batch.status == "PLANNED")
+            .order_by(Batch.production_date, Batch.id)
+            .first()
+        )
+        if first_planned is not None:
+            beer_id = first_planned.beer_id
+        else:
+            first_beer = db.query(Beer).order_by(Beer.id).first()
+            beer_id = first_beer.id if first_beer else None
+    if beer_id is None:
+        return Response("Geen bier beschikbaar", status_code=404, media_type="text/plain")
+    try:
+        data = services.brew_declaration_data(db, beer_id, batch_id)
+        content = render_brew_declaration_pdf(data)
+    except BusinessRuleError as exc:
+        return Response(f"{exc.code}: {exc.message}", status_code=409, media_type="text/plain")
+    slug = re.sub(r"[^a-z0-9]+", "-", data["beer"].name.lower()).strip("-") or f"beer-{beer_id}"
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="brouwaangifte-{slug}.pdf"'},
+    )
+
+
+@router.get("/reports/verliezen", include_in_schema=False)
+def losses_page(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(
+        "verliezen.html", {"request": request, **losses_context(db)}
+    )
+
+
 @router.get("/reports/basislijst", include_in_schema=False)
 def basislijst_page(request: Request, version_id: int | None = None, db: Session = Depends(get_db)):
     return templates.TemplateResponse(
@@ -642,6 +771,118 @@ def configuration_page(request: Request, db: Session = Depends(get_db), error: s
     return templates.TemplateResponse(
         "configuration.html", {"request": request, **configuration_context(db), "error": error}
     )
+
+
+@router.post("/ui/breweries", include_in_schema=False)
+def create_brewery_ui(
+    request: Request,
+    name: str = Form(...),
+    enterprise_number: str | None = Form(None),
+    address: str | None = Form(None),
+    annual_production_hl: Decimal = Form(0),
+    independent_small_brewery: str = Form("false"),
+    db: Session = Depends(get_db),
+):
+    try:
+        create_record(
+            db,
+            Brewery,
+            BreweryCreate(
+                name=name,
+                enterprise_number=enterprise_number,
+                address=address,
+                annual_production_hl=annual_production_hl,
+                independent_small_brewery=form_boolean(independent_small_brewery),
+            ),
+        )
+    except Exception:
+        db.rollback()
+        return error_page(
+            "configuration.html",
+            request,
+            db,
+            BusinessRuleError("BREWERY_SAVE_FAILED", "Brouwerij kon niet worden opgeslagen"),
+            configuration_context,
+        )
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/tax-warehouses", include_in_schema=False)
+def create_tax_warehouse_ui(
+    request: Request,
+    brewery_id: int = Form(...),
+    permit_number: str = Form(...),
+    status: str = Form("ACTIVE"),
+    valid_from: date = Form(...),
+    valid_to: date | None = Form(None),
+    customs_office_name: str | None = Form(None),
+    customs_office_address: str | None = Form(None),
+    customs_office_phone: str | None = Form(None),
+    customs_office_email: str | None = Form(None),
+    customs_office_reference: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    office_payload = None
+    if customs_office_name or customs_office_address:
+        if not customs_office_name or not customs_office_address:
+            return error_page(
+                "configuration.html",
+                request,
+                db,
+                BusinessRuleError("CUSTOMS_OFFICE_INCOMPLETE", "Naam en adres van het douanekantoor zijn verplicht"),
+                configuration_context,
+            )
+        office_payload = CustomsOfficeCreate(
+            tax_warehouse_id=0,
+            name=customs_office_name,
+            address=customs_office_address,
+            phone=customs_office_phone,
+            email=customs_office_email,
+            reference=customs_office_reference,
+        )
+    try:
+        services.create_tax_warehouse_with_customs_office(
+            db,
+            TaxWarehouseCreate(
+                brewery_id=brewery_id,
+                permit_number=permit_number,
+                status=status,
+                valid_from=valid_from,
+                valid_to=valid_to,
+            ),
+            office_payload,
+        )
+    except BusinessRuleError as exc:
+        return error_page("configuration.html", request, db, exc, configuration_context)
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/customs-offices", include_in_schema=False)
+def save_customs_office_ui(
+    request: Request,
+    tax_warehouse_id: int = Form(...),
+    name: str = Form(...),
+    address: str = Form(...),
+    phone: str | None = Form(None),
+    email: str | None = Form(None),
+    reference: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.save_customs_office(
+            db,
+            CustomsOfficeCreate(
+                tax_warehouse_id=tax_warehouse_id,
+                name=name,
+                address=address,
+                phone=phone,
+                email=email,
+                reference=reference,
+            ),
+        )
+    except BusinessRuleError as exc:
+        return error_page("configuration.html", request, db, exc, configuration_context)
+    return RedirectResponse(url="/configuration", status_code=303)
 
 
 @router.post("/ui/packaging-types", include_in_schema=False)

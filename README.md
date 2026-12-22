@@ -29,6 +29,10 @@ De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindp
 - `/incoming`: upload leveringsbonnen, facturen en foto's voor optionele Mistral OCR-extractie, of importeer CSV/XLSX. Geëxtraheerde regels worden eerst getoond ter controle voordat receipts en voorraadbewegingen worden aangemaakt.
 - `/inventory`: canonieke grondstoffiches met aliassen per leverancier. Imports gebruiken exacte canonieke namen en aliassen voordat nieuwe grondstoffen worden aangemaakt. AI doet alleen voorstellen; een alias wordt pas opgeslagen na jouw bevestiging.
 - `/basislijsten`: beheer biernamen, basislijstversies en receptuurregels per hectoliter. Meerdere grondstoffen kunnen in één tabel worden opgeslagen. Bij een nieuwe actieve of goedgekeurde versie wordt de vorige actieve versie van dezelfde biernaam automatisch inactief. Receptuurrijen kunnen dynamisch worden toegevoegd en de grondstoffendropdown toont bij zoeken maximaal vijf resultaten. Brewfather PDF's kunnen via drag-and-drop worden geüpload; na Mistral-extractie volgt een controlepagina voordat het recept wordt geïmporteerd. Grondstoffen hebben een vlag `fermentable`: de volledige basislijst toont alle ingrediënten, terwijl accijnsrapporten alleen vergistbare grondstoffen tonen. De vlag kan via de grondstoffiches worden aangepast.
+- `/batches`: toekomstige batches inplannen met biernaam en actieve basislijst. Inplannen maakt geen voorraadbewegingen of gistvatvullingen; via **Start productie** worden die pas aangemaakt.
+- `/reports/brouwaangifte`: overzicht van alle toekomstige planning en download van een brouwaangifte-PDF per biernaam. De PDF bevat brouwerij-, entrepot- en douanekantorgegevens, basislijst en geplande batches.
+- `/reports/verliezen`: overzicht van WIP-verliezen en autoriteitsmeldingen.
+- `/configuration`: eenmalig brouwerij-, belastingentrepot- en douanekantorgegevens instellen, naast tarieven en verpakkingsregels.
 - `/reports/all`: geconsolideerde, printbare accijnsrapporten voor brouwersgegevens, basislijsten, brouwaangifte, voorraadfiches, werkregister, verliezen en AC4.
 
 CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantity`. Optionele kolommen zijn `category`, `expiry_date`, `supplier`, `delivery_note` en `received_at`; een voorbeeld is beschikbaar via `/incoming/template.csv`.
@@ -50,13 +54,17 @@ De tests gebruiken een in-memory SQLite-database. Productie en lokale ontwikkeli
 - `fermenter.overfill_percent`: maximale overfill buiten de nominale gistvatcapaciteit, standaard `20`; centraal beheerd via Settings/API.
 - `headspace_percent` per gistvat: informatieve headspace, standaard `30`.
 
-Tariefversies, Plato-categorieën en verpakkingsregels worden via de API of het configuratiescherm beheerd. Controleer actuele Belgische accijns- en verpakkingsregels vóór productiegebruik; deze applicatie vervangt geen juridisch of fiscaal advies.
+Tariefversies, Plato-categorieën en verpakkingsregels worden via de API of het configuratiescherm beheerd. De brouwaangifte-PDF is een concept gebaseerd op de FOD-documentatie; controleer het actuele officiële formulier en de bevoegde dienst vóór indiening. Controleer actuele Belgische accijns- en verpakkingsregels vóór productiegebruik; deze applicatie vervangt geen juridisch of fiscaal advies.
 
 ## Kernroutes
 
 - `POST /api/v1/beers` — biernaam; de oude route `/api/v1/beer-types` blijft beschikbaar.
 - `POST /api/v1/basislijst-versions` — gebruikt `beer_id`; oude payloads met `beer_type_id` worden nog geaccepteerd.
-- `POST /api/v1/batches`
+- `POST /api/v1/batches` — direct in productie;
+- `POST /api/v1/batches/plan` — alleen inplannen;
+- `POST /api/v1/batches/{id}/start` — geplande batch starten;
+- `POST /api/v1/customs-offices` — douanekantoor toevoegen of bijwerken;
+- `GET /api/v1/reports/brouwaangifte/{beer_id}/pdf` — brouwaangifte-PDF;
 - `POST /api/v1/batches/{id}/transfers`
 - `POST /api/v1/finished-good-lots`
 - `POST /api/v1/releases`

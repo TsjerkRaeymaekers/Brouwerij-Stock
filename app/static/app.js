@@ -128,3 +128,20 @@ document.querySelectorAll("[data-drop-zone]").forEach((zone) => {
   });
   input.addEventListener("change", updateLabel);
 });
+
+const beerSelect = document.querySelector("[data-beer-select]");
+const basislijstSelect = document.querySelector("[data-basislijst-select]");
+const updateBasislijstOptions = () => {
+  if (!beerSelect || !basislijstSelect) return;
+  let firstVisible = null;
+  [...basislijstSelect.options].forEach((option) => {
+    const visible = !beerSelect.value || option.dataset.beerId === beerSelect.value;
+    option.hidden = !visible;
+    if (visible && !firstVisible) firstVisible = option;
+  });
+  if (firstVisible && basislijstSelect.selectedOptions[0]?.hidden) {
+    basislijstSelect.value = firstVisible.value;
+  }
+};
+beerSelect?.addEventListener("change", updateBasislijstOptions);
+updateBasislijstOptions();

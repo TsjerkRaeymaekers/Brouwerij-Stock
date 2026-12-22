@@ -3,7 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -39,6 +39,7 @@ from app.schemas import (
     BatchCreate,
     BeerCreate,
     BreweryCreate,
+    CustomsOfficeCreate,
     CustomerCreate,
     FermenterCreate,
     FermenterTransferCreate,
@@ -115,6 +116,13 @@ def register_create_route(path: str, model, schema):
 
 register_create_route("/api/v1/breweries", Brewery, BreweryCreate)
 register_create_route("/api/v1/tax-warehouses", TaxWarehouse, TaxWarehouseCreate)
+
+
+@app.post("/api/v1/customs-offices", status_code=201)
+def create_customs_office_api(payload: CustomsOfficeCreate, db: Session = Depends(get_db)):
+    return model_dict(services.save_customs_office(db, payload))
+
+
 register_create_route("/api/v1/fermenters", Fermenter, FermenterCreate)
 register_create_route("/api/v1/ingredients", Ingredient, IngredientCreate)
 register_create_route("/api/v1/beer-types", Beer, BeerCreate)
@@ -163,6 +171,30 @@ def list_batches(db: Session = Depends(get_db)):
 def create_batch(payload: BatchCreate, db: Session = Depends(get_db)):
     batch, warnings = services.create_batch(db, payload)
     return {"batch": model_dict(batch), "warnings": warnings}
+
+
+@app.post("/api/v1/batches/plan", status_code=201)
+def plan_batch(payload: BatchCreate, db: Session = Depends(get_db)):
+    batch, warnings = services.plan_batch(db, payload)
+    return {"batch": model_dict(batch), "warnings": warnings}
+
+
+@app.post("/api/v1/batches/{batch_id}/start", status_code=200)
+def start_batch(batch_id: int, db: Session = Depends(get_db)):
+    batch, warnings = services.start_batch(db, batch_id)
+    return {"batch": model_dict(batch), "warnings": warnings}
+
+
+@app.get("/api/v1/reports/brouwaangifte/{beer_id}/pdf")
+def brew_declaration_pdf_api(beer_id: int, batch_id: int | None = None, db: Session = Depends(get_db)):
+    from app.pdf import render_brew_declaration_pdf
+
+    try:
+        data = services.brew_declaration_data(db, beer_id, batch_id)
+        content = render_brew_declaration_pdf(data)
+    except BusinessRuleError as exc:
+        return JSONResponse(status_code=409, content={"detail": {"code": exc.code, "message": exc.message}})
+    return Response(content=content, media_type="application/pdf")
 
 
 @app.get("/api/v1/batches/{batch_id}")
@@ -314,19 +346,76 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
     )
 
 
+def batch_ui_context(db: Session):
+    return {
+        "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
+        "beers": db.query(Beer).order_by(Beer.name).all(),
+        "versions": db.query(BasislijstVersion)
+        .filter(BasislijstVersion.status.in_(["ACTIVE", "APPROVED"]))
+        .order_by(BasislijstVersion.id)
+        .all(),
+        "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
+        "fermenter_names": {
+            fermenter.id: fermenter.name for fermenter in db.query(Fermenter).all()
+        },
+    }
+
+
 @app.get("/batches", include_in_schema=False)
 def batches_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
     return templates.TemplateResponse(
         "batches.html",
-        {
-            "request": request,
-            "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
-            "beers": db.query(Beer).all(),
-            "versions": db.query(BasislijstVersion).filter(BasislijstVersion.status.in_(["ACTIVE", "APPROVED"])).all(),
-            "fermenters": db.query(Fermenter).all(),
-            "error": error,
-        },
+        {"request": request, **batch_ui_context(db), "error": error},
     )
+
+
+@app.post("/ui/batches/plan", include_in_schema=False)
+def plan_batch_ui(
+    request: Request,
+    batch_number: str = Form(...),
+    beer_id: int | None = Form(None),
+    beer_type_id: int | None = Form(None),
+    basislijst_version_id: int = Form(...),
+    fermenter_id: int = Form(...),
+    planned_volume_hl: Decimal = Form(...),
+    production_date: date = Form(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        selected_beer_id = beer_id or beer_type_id
+        if selected_beer_id is None:
+            raise BusinessRuleError("BEER_REQUIRED", "Naam bier is verplicht")
+        services.plan_batch(
+            db,
+            BatchCreate(
+                batch_number=batch_number,
+                beer_id=selected_beer_id,
+                basislijst_version_id=basislijst_version_id,
+                fermenter_id=fermenter_id,
+                planned_volume_hl=planned_volume_hl,
+                production_date=production_date,
+            ),
+        )
+        return RedirectResponse(url=f"/reports/brouwaangifte?beer_id={selected_beer_id}", status_code=303)
+    except BusinessRuleError as exc:
+        return templates.TemplateResponse(
+            "batches.html",
+            {"request": request, **batch_ui_context(db), "error": f"{exc.code}: {exc.message}"},
+            status_code=409,
+        )
+
+
+@app.post("/ui/batches/{batch_id}/start", include_in_schema=False)
+def start_batch_ui(request: Request, batch_id: int, db: Session = Depends(get_db)):
+    try:
+        services.start_batch(db, batch_id)
+    except BusinessRuleError as exc:
+        return templates.TemplateResponse(
+            "batches.html",
+            {"request": request, **batch_ui_context(db), "error": f"{exc.code}: {exc.message}"},
+            status_code=409,
+        )
+    return RedirectResponse(url="/batches", status_code=303)
 
 
 @app.post("/ui/batches", include_in_schema=False)
@@ -360,14 +449,7 @@ def create_batch_ui(
     except BusinessRuleError as exc:
         return templates.TemplateResponse(
             "batches.html",
-            {
-                "request": request,
-                "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
-                "beers": db.query(Beer).all(),
-                "versions": db.query(BasislijstVersion).filter(BasislijstVersion.status.in_(["ACTIVE", "APPROVED"])).all(),
-                "fermenters": db.query(Fermenter).all(),
-                "error": f"{exc.code}: {exc.message}",
-            },
+            {"request": request, **batch_ui_context(db), "error": f"{exc.code}: {exc.message}"},
             status_code=409,
         )
 

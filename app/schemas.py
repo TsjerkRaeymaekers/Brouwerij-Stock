@@ -31,6 +31,15 @@ class TaxWarehouseCreate(BaseSchema):
     valid_to: date | None = None
 
 
+class CustomsOfficeCreate(BaseSchema):
+    tax_warehouse_id: int
+    name: str
+    address: str
+    phone: str | None = None
+    email: str | None = None
+    reference: str | None = None
+
+
 class FermenterCreate(BaseSchema):
     tax_warehouse_id: int
     name: str

@@ -23,6 +23,7 @@ from app.models import (
     BatchIngredientAllocation,
     BrewDeclaration,
     Customer,
+    CustomsOffice,
     ExciseDeclaration,
     ExciseDeclarationLine,
     ExciseRateVersion,
@@ -50,12 +51,14 @@ from app.schemas import (
     BasislijstVersionCreate,
     BatchCreate,
     BrewfatherRecipe,
+    CustomsOfficeCreate,
     FermenterTransferCreate,
     FinishedGoodLotCreate,
     IncomingRow,
     IngredientLotCreate,
     ReleaseCreate,
     ShipmentCreate,
+    TaxWarehouseCreate,
     WipLossCreate,
 )
 
@@ -809,6 +812,55 @@ def extract_brewfather_recipe(document: IncomingDocument) -> BrewfatherRecipe:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Brewfather extractie heeft een ongeldig formaat") from exc
 
 
+def create_tax_warehouse_with_customs_office(
+    db: Session,
+    warehouse_payload: TaxWarehouseCreate,
+    office_payload: CustomsOfficeCreate | None = None,
+) -> TaxWarehouse:
+    if db.get(Brewery, warehouse_payload.brewery_id) is None:
+        raise BusinessRuleError("BREWERY_NOT_FOUND", "Brouwerij bestaat niet")
+    if db.query(TaxWarehouse).filter_by(permit_number=warehouse_payload.permit_number).first():
+        raise BusinessRuleError("TAX_WAREHOUSE_EXISTS", "Entrepotnummer bestaat al")
+    try:
+        warehouse = TaxWarehouse(**warehouse_payload.model_dump())
+        db.add(warehouse)
+        db.flush()
+        if office_payload is not None:
+            office_data = office_payload.model_dump()
+            office_data["tax_warehouse_id"] = warehouse.id
+            db.add(CustomsOffice(**office_data))
+        audit(db, "tax_warehouses", warehouse.id, "CREATE", new_values={"permit_number": warehouse.permit_number})
+        db.commit()
+    except BusinessRuleError:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise BusinessRuleError("TAX_WAREHOUSE_SAVE_FAILED", "Belastingentrepot kon niet worden opgeslagen") from exc
+    db.refresh(warehouse)
+    return warehouse
+
+
+def save_customs_office(db: Session, payload: CustomsOfficeCreate) -> CustomsOffice:
+    warehouse = db.get(TaxWarehouse, payload.tax_warehouse_id)
+    if warehouse is None:
+        raise BusinessRuleError("TAX_WAREHOUSE_NOT_FOUND", "Belastingentrepot bestaat niet")
+    office = db.query(CustomsOffice).filter_by(tax_warehouse_id=warehouse.id).first()
+    try:
+        if office is None:
+            office = CustomsOffice(**payload.model_dump())
+            db.add(office)
+        else:
+            for key, value in payload.model_dump(exclude={"tax_warehouse_id"}).items():
+                setattr(office, key, value)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise BusinessRuleError("CUSTOMS_OFFICE_SAVE_FAILED", "Douanekantoor kon niet worden opgeslagen") from exc
+    db.refresh(office)
+    return office
+
+
 _ACTIVE_BASISLIJST_STATUSES = {"ACTIVE", "APPROVED"}
 
 
@@ -955,7 +1007,7 @@ def import_brewfather_recipe(
     return version
 
 
-def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
+def _validate_batch(db: Session, payload: BatchCreate, check_number: bool = True):
     planned_hl = dec(payload.planned_volume_hl)
     if planned_hl <= 0:
         raise BusinessRuleError("INVALID_VOLUME", "Planned volume must be positive")
@@ -970,29 +1022,39 @@ def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
         raise BusinessRuleError("BASISLIJST_MISMATCH", "Basislijst does not match the beer name")
     if version.status not in {"ACTIVE", "APPROVED"}:
         raise BusinessRuleError("BASISLIJST_NOT_ACTIVE", "Basislijst version must be active")
-    if db.query(Batch).filter_by(batch_number=payload.batch_number).first():
+    if check_number and db.query(Batch).filter_by(batch_number=payload.batch_number).first():
         raise BusinessRuleError("BATCH_NUMBER_EXISTS", "Batch number already exists")
+    return fermenter, version
 
+
+def _create_batch_record(db: Session, payload: BatchCreate, status: str) -> Batch:
+    batch = Batch(
+        batch_number=payload.batch_number,
+        beer_id=payload.beer_id,
+        basislijst_version_id=payload.basislijst_version_id,
+        fermenter_id=payload.fermenter_id,
+        planned_volume_hl=dec(payload.planned_volume_hl),
+        production_date=payload.production_date,
+        status=status,
+    )
+    db.add(batch)
+    db.flush()
+    db.add(
+        BrewDeclaration(
+            batch_id=batch.id,
+            declaration_number=f"BD-{batch.batch_number}",
+            status="PLANNED" if status == "PLANNED" else "READY",
+        )
+    )
+    db.flush()
+    return batch
+
+
+def _produce_batch(db: Session, batch: Batch, action: str) -> tuple[Batch, list[dict]]:
+    version = db.get(BasislijstVersion, batch.basislijst_version_id)
+    fermenter = db.get(Fermenter, batch.fermenter_id)
+    planned_hl = dec(batch.planned_volume_hl)
     try:
-        batch = Batch(
-            batch_number=payload.batch_number,
-            beer_id=payload.beer_id,
-            basislijst_version_id=payload.basislijst_version_id,
-            fermenter_id=payload.fermenter_id,
-            planned_volume_hl=planned_hl,
-            production_date=payload.production_date,
-            status="IN_PRODUCTION",
-        )
-        db.add(batch)
-        db.flush()
-        db.add(
-            BrewDeclaration(
-                batch_id=batch.id,
-                declaration_number=f"BD-{batch.batch_number}",
-                status="READY",
-            )
-        )
-        db.flush()
         warnings = []
         for line in version.lines:
             required = dec(line.quantity_per_hl) * planned_hl
@@ -1050,12 +1112,69 @@ def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
                 reference=f"BATCH:{batch.batch_number}",
             )
         )
-        audit(db, "batches", batch.id, "CREATE", new_values={"batch_number": batch.batch_number})
+        batch.status = "IN_PRODUCTION"
+        declaration = db.query(BrewDeclaration).filter_by(batch_id=batch.id).first()
+        if declaration:
+            declaration.status = "READY"
+        audit(db, "batches", batch.id, action, new_values={"batch_number": batch.batch_number})
         db.commit()
         return batch, warnings
     except Exception:
         db.rollback()
         raise
+
+
+def create_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
+    _validate_batch(db, payload)
+    try:
+        batch = _create_batch_record(db, payload, "IN_PRODUCTION")
+    except Exception:
+        db.rollback()
+        raise
+    return _produce_batch(db, batch, "CREATE")
+
+
+def plan_batch(db: Session, payload: BatchCreate) -> tuple[Batch, list[dict]]:
+    fermenter, _ = _validate_batch(db, payload)
+    try:
+        batch = _create_batch_record(db, payload, "PLANNED")
+        planned_l = dec(payload.planned_volume_hl) * Decimal("100")
+        other_planned = (
+            db.query(Batch)
+            .filter(
+                Batch.fermenter_id == batch.fermenter_id,
+                Batch.status == "PLANNED",
+                Batch.id != batch.id,
+            )
+            .all()
+        )
+        reserved_l = sum((dec(item.planned_volume_hl) * Decimal("100") for item in other_planned), Decimal("0"))
+        warning = capacity_warning(db, fermenter, planned_l + reserved_l)
+        warnings = [warning] if warning else []
+        audit(db, "batches", batch.id, "PLAN", new_values={"batch_number": batch.batch_number})
+        db.commit()
+        return batch, warnings
+    except Exception:
+        db.rollback()
+        raise
+
+
+def start_batch(db: Session, batch_id: int) -> tuple[Batch, list[dict]]:
+    batch = db.get(Batch, batch_id)
+    if batch is None:
+        raise BusinessRuleError("BATCH_NOT_FOUND", "Batch does not exist")
+    if batch.status != "PLANNED":
+        raise BusinessRuleError("BATCH_NOT_PLANNED", "Only a planned batch can be started")
+    payload = BatchCreate(
+        batch_number=batch.batch_number,
+        beer_id=batch.beer_id,
+        basislijst_version_id=batch.basislijst_version_id,
+        fermenter_id=batch.fermenter_id,
+        planned_volume_hl=batch.planned_volume_hl,
+        production_date=batch.production_date,
+    )
+    _validate_batch(db, payload, check_number=False)
+    return _produce_batch(db, batch, "START")
 
 
 def create_transfer(db: Session, payload: FermenterTransferCreate) -> tuple[FermenterTransfer, dict | None]:
@@ -1174,6 +1293,98 @@ def brewery_for_batch(db: Session, batch: Batch):
     fermenter = db.get(Fermenter, batch.fermenter_id)
     warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id) if fermenter else None
     return db.get(Brewery, warehouse.brewery_id) if warehouse else None
+
+
+def planned_batches_for_beer(db: Session, beer_id: int, on_date: date | None = None) -> list[Batch]:
+    reference_date = on_date or date.today()
+    return (
+        db.query(Batch)
+        .filter(
+            Batch.beer_id == beer_id,
+            Batch.status == "PLANNED",
+            Batch.production_date >= reference_date,
+        )
+        .order_by(Batch.production_date, Batch.id)
+        .all()
+    )
+
+
+def _declaration_basislijst(db: Session, beer_id: int, batch: Batch | None):
+    if batch is not None:
+        return db.get(BasislijstVersion, batch.basislijst_version_id)
+    versions = (
+        db.query(BasislijstVersion)
+        .filter(
+            BasislijstVersion.beer_id == beer_id,
+            BasislijstVersion.status.in_(_ACTIVE_BASISLIJST_STATUSES),
+        )
+        .order_by(BasislijstVersion.effective_from.desc(), BasislijstVersion.id.desc())
+        .all()
+    )
+    today = date.today()
+    for version in versions:
+        if version.effective_from <= today and (version.effective_to is None or version.effective_to >= today):
+            return version
+    return versions[0] if versions else None
+
+
+def brew_declaration_data(db: Session, beer_id: int, batch_id: int | None = None) -> dict:
+    beer = db.get(Beer, beer_id)
+    if beer is None:
+        raise BusinessRuleError("BEER_NOT_FOUND", "Bier bestaat niet")
+    selected_batch = db.get(Batch, batch_id) if batch_id is not None else None
+    if batch_id is not None and selected_batch is None:
+        raise BusinessRuleError("BATCH_NOT_FOUND", "Batch bestaat niet")
+    if selected_batch is not None and selected_batch.beer_id != beer.id:
+        raise BusinessRuleError("BATCH_BEER_MISMATCH", "Batch hoort bij een andere biernaam")
+    batches = planned_batches_for_beer(db, beer.id)
+    if selected_batch is not None and all(batch.id != selected_batch.id for batch in batches):
+        batches.insert(0, selected_batch)
+    version = _declaration_basislijst(db, beer.id, selected_batch)
+    if version is None:
+        raise BusinessRuleError("BASISLIJST_MISSING", "Er is geen basislijst voor deze biernaam")
+    warehouse_batch = selected_batch or (batches[0] if batches else None)
+    fermenter = db.get(Fermenter, warehouse_batch.fermenter_id) if warehouse_batch else None
+    warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id) if fermenter else None
+    if warehouse is None:
+        warehouse = db.query(TaxWarehouse).order_by(TaxWarehouse.id).first()
+    brewery = db.get(Brewery, warehouse.brewery_id) if warehouse else None
+    declaration = (
+        db.query(BrewDeclaration).filter_by(batch_id=selected_batch.id).first()
+        if selected_batch is not None
+        else None
+    )
+    fermenter_names = {}
+    for batch in batches:
+        batch_fermenter = db.get(Fermenter, batch.fermenter_id)
+        fermenter_names[batch.id] = batch_fermenter.name if batch_fermenter else str(batch.fermenter_id)
+    configuration_complete = bool(
+        brewery
+        and brewery.name
+        and brewery.enterprise_number
+        and brewery.address
+        and warehouse
+        and warehouse.permit_number
+        and warehouse.customs_office
+        and warehouse.customs_office.name
+        and warehouse.customs_office.address
+    )
+    return {
+        "beer": beer,
+        "version": version,
+        "batches": batches,
+        "selected_batch": selected_batch,
+        "brewery": brewery,
+        "warehouse": warehouse,
+        "customs_office": warehouse.customs_office if warehouse else None,
+        "declaration_number": declaration.declaration_number if declaration else f"BD-{beer.id}-{date.today():%Y%m%d}",
+        "lines": [
+            {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
+            for line in version.lines
+        ],
+        "fermenter_names": fermenter_names,
+        "configuration_complete": configuration_complete,
+    }
 
 
 def rate_for_release(db: Session, release: ReleaseForConsumption, brewery) -> ExciseRateVersion:

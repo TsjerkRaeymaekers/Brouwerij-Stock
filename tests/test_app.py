@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -7,17 +7,22 @@ from app.models import (
     BasislijstLine,
     BasislijstVersion,
     BeerType,
+    BrewDeclaration,
     Brewery,
+    CustomsOffice,
     ExciseRateVersion,
     Fermenter,
+    FermenterTransfer,
     Ingredient,
     PackagingRule,
     PackagingType,
     PlatoCategory,
+    StockMovement,
     TaxWarehouse,
 )
 from app.schemas import (
     BatchCreate,
+    CustomsOfficeCreate,
     FinishedGoodLotCreate,
     IngredientLotCreate,
     ReleaseCreate,
@@ -264,3 +269,109 @@ def test_api_operational_flow(client, db):
     assert line["taxable_liters"] == 2098
     assert line["hl_plato"] == 209
     assert line["total_amount"] == "625.76"
+
+
+def test_planned_batch_does_not_consume_stock_until_started(db):
+    master = seed_master_data(db)
+    receive_stock(db, master["ingredient"].id, "100")
+    planned, _ = services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="PLAN-001",
+            beer_id=master["beer_type"].id,
+            basislijst_version_id=master["version"].id,
+            fermenter_id=master["fermenter"].id,
+            planned_volume_hl=Decimal("1"),
+            production_date=date.today() + timedelta(days=7),
+        ),
+    )
+    assert planned.status == "PLANNED"
+    assert db.query(BrewDeclaration).filter_by(batch_id=planned.id).one().status == "PLANNED"
+    assert db.query(FermenterTransfer).count() == 0
+    assert db.query(StockMovement).count() == 1
+    started, _ = services.start_batch(db, planned.id)
+    assert started.status == "IN_PRODUCTION"
+    assert db.query(BrewDeclaration).filter_by(batch_id=planned.id).one().status == "READY"
+    assert db.query(FermenterTransfer).count() == 1
+    assert db.query(StockMovement).count() == 2
+
+
+def test_brew_declaration_pdf_contains_planned_batch_and_customs_data(db, client):
+    master = seed_master_data(db)
+    services.save_customs_office(
+        db,
+        CustomsOfficeCreate(
+            tax_warehouse_id=master["warehouse"].id,
+            name="Douane Testkantoor",
+            address="Kantoorstraat 1, 9000 Gent",
+            phone="09 123 45 67",
+        ),
+    )
+    services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="PLAN-PDF",
+            beer_id=master["beer_type"].id,
+            basislijst_version_id=master["version"].id,
+            fermenter_id=master["fermenter"].id,
+            planned_volume_hl=Decimal("2"),
+            production_date=date.today() + timedelta(days=10),
+        ),
+    )
+    page = client.get("/reports/brouwaangifte", params={"beer_id": master["beer_type"].id})
+    assert page.status_code == 200
+    assert "PLAN-PDF" in page.text
+    assert "Douane Testkantoor" in page.text
+    response = client.get("/reports/brouwaangifte/pdf", params={"beer_id": master["beer_type"].id})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF")
+    assert "brouwaangifte" in response.headers["content-disposition"]
+    assert client.get("/reports/verliezen").status_code == 200
+
+
+def test_configuration_ui_stores_brewery_warehouse_and_customs_office(db, client):
+    response = client.post(
+        "/ui/breweries",
+        data={
+            "name": "UI Brouwerij",
+            "enterprise_number": "BE0123456789",
+            "address": "Brouwstraat 1, België",
+            "annual_production_hl": "100",
+            "independent_small_brewery": "true",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    brewery = db.query(Brewery).filter_by(name="UI Brouwerij").one()
+    assert brewery.independent_small_brewery is True
+    response = client.post(
+        "/ui/tax-warehouses",
+        data={
+            "brewery_id": str(brewery.id),
+            "permit_number": "BE-TW-UI",
+            "status": "ACTIVE",
+            "valid_from": "2026-01-01",
+            "customs_office_name": "UI Douane",
+            "customs_office_address": "Douanestraat 2, Brussel",
+            "customs_office_phone": "02 123 45 67",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    warehouse = db.query(TaxWarehouse).filter_by(permit_number="BE-TW-UI").one()
+    assert warehouse.customs_office.name == "UI Douane"
+    response = client.post(
+        "/ui/customs-offices",
+        data={
+            "tax_warehouse_id": str(warehouse.id),
+            "name": "UI Douane",
+            "address": "Douanestraat 2, Brussel",
+            "phone": "02 987 65 43",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    db.expire_all()
+    assert db.query(CustomsOffice).filter_by(tax_warehouse_id=warehouse.id).one().phone == "02 987 65 43"
+    assert client.get("/configuration").status_code == 200
