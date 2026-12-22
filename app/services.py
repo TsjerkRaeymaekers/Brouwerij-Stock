@@ -1040,6 +1040,10 @@ def _create_batch_record(db: Session, payload: BatchCreate, status: str) -> Batc
         fermenter_id=payload.fermenter_id,
         planned_volume_hl=dec(payload.planned_volume_hl),
         production_date=payload.production_date,
+        mash_start_at=payload.mash_start_at,
+        wort_at=payload.wort_at,
+        production_end_at=payload.production_end_at,
+        remarks=payload.remarks,
         status=status,
     )
     db.add(batch)
@@ -1177,6 +1181,10 @@ def start_batch(db: Session, batch_id: int) -> tuple[Batch, list[dict]]:
         fermenter_id=batch.fermenter_id,
         planned_volume_hl=batch.planned_volume_hl,
         production_date=batch.production_date,
+        mash_start_at=batch.mash_start_at,
+        wort_at=batch.wort_at,
+        production_end_at=batch.production_end_at,
+        remarks=batch.remarks,
     )
     _validate_batch(db, payload, check_number=False)
     return _produce_batch(db, batch, "START")

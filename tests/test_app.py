@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -298,6 +298,9 @@ def test_planned_batch_does_not_consume_stock_until_started(db):
 
 def test_brew_declaration_pdf_contains_planned_batch_and_customs_data(db, client):
     master = seed_master_data(db)
+    master["brewery"].contact_person = "Test Brouwmeester"
+    master["brewery"].production_location = "Test"
+    db.commit()
     services.save_customs_office(
         db,
         CustomsOfficeCreate(
@@ -307,6 +310,7 @@ def test_brew_declaration_pdf_contains_planned_batch_and_customs_data(db, client
             phone="09 123 45 67",
         ),
     )
+    production_date = date.today() + timedelta(days=10)
     services.plan_batch(
         db,
         BatchCreate(
@@ -315,7 +319,11 @@ def test_brew_declaration_pdf_contains_planned_batch_and_customs_data(db, client
             basislijst_version_id=master["version"].id,
             fermenter_id=master["fermenter"].id,
             planned_volume_hl=Decimal("2"),
-            production_date=date.today() + timedelta(days=10),
+            production_date=production_date,
+            mash_start_at=datetime.combine(production_date, datetime.min.time()).replace(hour=8, minute=30),
+            wort_at=datetime.combine(production_date, datetime.min.time()).replace(hour=11),
+            production_end_at=datetime.combine(production_date, datetime.min.time()).replace(hour=16, minute=45),
+            remarks="Officiële testopmerking",
         ),
     )
     page = client.get("/reports/brouwaangifte", params={"beer_id": master["beer_type"].id})
@@ -327,6 +335,10 @@ def test_brew_declaration_pdf_contains_planned_batch_and_customs_data(db, client
     assert response.headers["content-type"].startswith("application/pdf")
     assert response.content.startswith(b"%PDF")
     assert "brouwaangifte" in response.headers["content-disposition"]
+    data = services.brew_declaration_data(db, master["beer_type"].id)
+    assert data["brewery"].contact_person == "Test Brouwmeester"
+    assert data["batches"][0].mash_start_at.hour == 8
+    assert data["batches"][0].remarks == "Officiële testopmerking"
     assert client.get("/reports/verliezen").status_code == 200
 
 
@@ -345,6 +357,23 @@ def test_configuration_ui_stores_brewery_warehouse_and_customs_office(db, client
     assert response.status_code == 303
     brewery = db.query(Brewery).filter_by(name="UI Brouwerij").one()
     assert brewery.independent_small_brewery is True
+    response = client.post(
+        f"/ui/breweries/{brewery.id}",
+        data={
+            "name": "UI Brouwerij",
+            "enterprise_number": "BE0123456789",
+            "address": "Brouwstraat 1, België",
+            "contact_person": "UI Brouwmeester",
+            "production_location": "Gent",
+            "annual_production_hl": "100",
+            "independent_small_brewery": "true",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    db.refresh(brewery)
+    assert brewery.contact_person == "UI Brouwmeester"
+    assert brewery.production_location == "Gent"
     response = client.post(
         "/ui/tax-warehouses",
         data={

@@ -379,6 +379,10 @@ def plan_batch_ui(
     fermenter_id: int = Form(...),
     planned_volume_hl: Decimal = Form(...),
     production_date: date = Form(...),
+    mash_start_at: datetime | None = Form(None),
+    wort_at: datetime | None = Form(None),
+    production_end_at: datetime | None = Form(None),
+    remarks: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     try:
@@ -394,6 +398,10 @@ def plan_batch_ui(
                 fermenter_id=fermenter_id,
                 planned_volume_hl=planned_volume_hl,
                 production_date=production_date,
+                mash_start_at=mash_start_at,
+                wort_at=wort_at,
+                production_end_at=production_end_at,
+                remarks=remarks,
             ),
         )
         return RedirectResponse(url=f"/reports/brouwaangifte?beer_id={selected_beer_id}", status_code=303)
@@ -428,6 +436,10 @@ def create_batch_ui(
     fermenter_id: int = Form(...),
     planned_volume_hl: Decimal = Form(...),
     production_date: date = Form(...),
+    mash_start_at: datetime | None = Form(None),
+    wort_at: datetime | None = Form(None),
+    production_end_at: datetime | None = Form(None),
+    remarks: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     try:
@@ -443,6 +455,10 @@ def create_batch_ui(
                 fermenter_id=fermenter_id,
                 planned_volume_hl=planned_volume_hl,
                 production_date=production_date,
+                mash_start_at=mash_start_at,
+                wort_at=wort_at,
+                production_end_at=production_end_at,
+                remarks=remarks,
             ),
         )
         return RedirectResponse(url="/batches", status_code=303)

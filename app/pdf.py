@@ -1,11 +1,15 @@
 import io
+import re
+from datetime import date
+from decimal import Decimal
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 
 OFFICIAL_SOURCES = (
@@ -22,77 +26,91 @@ def _text(value) -> str:
     return escape(str(value)).replace("\n", "<br/>")
 
 
+def _number(value) -> str:
+    if value is None:
+        return "—"
+    number = Decimal(str(value))
+    text = format(number, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text.replace(".", ",")
+
+
 def _styles():
     base = getSampleStyleSheet()
     body = ParagraphStyle(
-        "BreweryBody",
+        "OfficialBody",
         parent=base["BodyText"],
         fontName="Helvetica",
-        fontSize=8,
-        leading=10,
-        textColor=colors.HexColor("#292524"),
+        fontSize=9,
+        leading=11,
+        textColor=colors.black,
+        alignment=TA_LEFT,
     )
-    header = ParagraphStyle(
-        "BreweryHeader",
+    bold = ParagraphStyle(
+        "OfficialBold",
         parent=body,
-        textColor=colors.white,
         fontName="Helvetica-Bold",
+    )
+    small = ParagraphStyle(
+        "OfficialSmall",
+        parent=body,
+        fontSize=7.5,
+        leading=9,
+    )
+    small_bold = ParagraphStyle(
+        "OfficialSmallBold",
+        parent=small,
+        fontName="Helvetica-Bold",
+    )
+    centered = ParagraphStyle(
+        "OfficialCentered",
+        parent=bold,
+        alignment=TA_CENTER,
     )
     title = ParagraphStyle(
-        "BreweryTitle",
-        parent=base["Title"],
-        fontName="Helvetica-Bold",
-        fontSize=18,
-        leading=22,
-        textColor=colors.HexColor("#332219"),
-        spaceAfter=6,
-    )
-    section = ParagraphStyle(
-        "BrewerySection",
-        parent=base["Heading2"],
-        fontName="Helvetica-Bold",
+        "OfficialTitle",
+        parent=centered,
         fontSize=11,
         leading=14,
-        textColor=colors.HexColor("#573c2b"),
-        spaceBefore=10,
-        spaceAfter=5,
     )
-    note = ParagraphStyle(
-        "BreweryNote",
-        parent=body,
-        fontSize=7,
-        leading=9,
-        textColor=colors.HexColor("#6b625a"),
+    section = ParagraphStyle(
+        "OfficialSection",
+        parent=bold,
+        fontSize=10,
+        leading=12,
+        spaceBefore=6,
+        spaceAfter=4,
     )
-    return body, header, title, section, note
+    return body, bold, small, small_bold, centered, title, section
 
 
-def _table(rows, widths, body_style, header_style, show_header: bool = True):
+def _paragraph(value, style):
+    return Paragraph(_text(value), style)
+
+
+def _table(rows, widths, body_style, header_style=None, grid=True, header=False):
     converted = []
     for row_index, row in enumerate(rows):
-        style = header_style if show_header and row_index == 0 else body_style
-        converted.append([Paragraph(_text(cell), style) for cell in row])
+        style = header_style if header and row_index == 0 and header_style else body_style
+        converted.append([_paragraph(cell, style) for cell in row])
     table = Table(
         converted,
         colWidths=[width * mm for width in widths],
-        repeatRows=1 if show_header else 0,
+        repeatRows=1 if header else 0,
         hAlign="LEFT",
     )
     commands = [
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#ded5c8")),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
     ]
-    if show_header:
-        commands.extend(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#573c2b")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ]
-        )
+    if grid:
+        commands.append(("GRID", (0, 0), (-1, -1), 0.45, colors.black))
+    if header:
+        commands.append(("BACKGROUND", (0, 0), (-1, 0), colors.white))
     table.setStyle(TableStyle(commands))
     return table
 
@@ -100,130 +118,209 @@ def _table(rows, widths, body_style, header_style, show_header: bool = True):
 def _footer(canvas, doc):
     canvas.saveState()
     canvas.setFont("Helvetica", 7)
-    canvas.setFillColor(colors.HexColor("#6b625a"))
-    canvas.drawString(18 * mm, 10 * mm, "Concept brouwaangifte — controleer het officiële formulier vóór indiening")
-    canvas.drawRightString(192 * mm, 10 * mm, f"Pagina {doc.page}")
+    canvas.setFillColor(colors.black)
+    canvas.drawString(13 * mm, 9 * mm, "Concept brouwaangifte — controleer het officiële formulier vóór indiening")
+    canvas.drawRightString(197 * mm, 9 * mm, f"Pagina {doc.page}")
     canvas.restoreState()
 
 
-def render_brew_declaration_pdf(data: dict) -> bytes:
-    body, header, title, section, note = _styles()
-    buffer = io.BytesIO()
-    document = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=18 * mm,
-        leftMargin=18 * mm,
-        topMargin=16 * mm,
-        bottomMargin=18 * mm,
-        title=f"Brouwaangifte {data['beer'].name}",
-        author="Brouwerij Stock",
-    )
+def _date_and_time(value, fallback_date=None):
+    if value is None:
+        return fallback_date or "—", "—"
+    return value.strftime("%d/%m/%Y"), value.strftime("%H:%M")
+
+
+def _email_addresses(office):
+    if not office or not office.email:
+        return []
+    return [part.strip() for part in re.split(r"[,;\n]+", office.email) if part.strip()]
+
+
+def _batch_plato(batch, default_plato):
+    return batch.final_plato if batch.final_plato is not None else default_plato
+
+
+def _official_form_story(data, styles):
+    body, bold, small, small_bold, centered, title, section = styles
     brewery = data["brewery"]
     warehouse = data["warehouse"]
     office = data["customs_office"]
     beer = data["beer"]
-    version = data["version"]
+    batches = data["batches"]
+    plato = data.get("plato", beer.plato)
+    permit = warehouse.permit_number if warehouse else "—"
+    brewery_name = brewery.name if brewery else "—"
+    brewery_address = brewery.address if brewery else "—"
+    production_location = (
+        brewery.production_location
+        if brewery and brewery.production_location
+        else brewery_address
+    )
+    contact_person = brewery.contact_person if brewery and brewery.contact_person else "—"
+    office_name = office.name if office else "—"
+    declaration_date = (
+        data["selected_batch"].production_date
+        if data.get("selected_batch")
+        else batches[0].production_date
+        if batches
+        else date.today()
+    )
     story = [
-        Paragraph("BROUWAANGIFTE", title),
-        Paragraph(_text(beer.name), body),
-        Paragraph(_text(f"Graden Plato: {data['plato'] if data['plato'] is not None else 'ONTBREEKT'}"), body),
-        Paragraph(_text(data["declaration_number"]), note),
+        _paragraph(
+            f"{brewery_name}, {brewery_address} met productie te {production_location}",
+            bold,
+        ),
+        Spacer(1, 2 * mm),
+        _paragraph(f"ERKEND ENTREPOTHOUDER Nr.: {permit}", centered),
+        Spacer(1, 2 * mm),
+        _table(
+            [
+                ["EXEMPLAAR HULPKANTOOR", f"HULPKANTOOR: {office_name}"],
+                ["EXEMPLAAR AANGEVER", f"NR.: {permit}"],
+                ["EXEMPLAAR KLAMA ABC-SBC", " "],
+            ],
+            [70, 114],
+            small_bold,
+            grid=False,
+        ),
+        Spacer(1, 2 * mm),
+        _table(
+            [[f"(elektronische) BROUWAANGIFTE {data['declaration_number']}"]],
+            [184],
+            title,
+            grid=True,
+        ),
+        Spacer(1, 3 * mm),
+        _paragraph(
+            f"Ondergetekende {contact_person}, verklaart in het belastingentrepot "
+            f"(brouwerij {brewery_name}) te {production_location}, volgend(e) brouwsel(s) "
+            "te willen vervaardigen, in overeenstemming met de gegevens van de onderstaande tabel.",
+            body,
+        ),
+        Spacer(1, 2 * mm),
+        _paragraph(f"Belastingentrepot nr.: {permit}", body),
+        _paragraph(f"Te {production_location}, {declaration_date.strftime('%d/%m/%Y')}", body),
+        _paragraph(f"{contact_person},", body),
+        _paragraph("brouwmeester", body),
+        _paragraph("(handtekening) (2)", body),
         Spacer(1, 4 * mm),
     ]
     if not data.get("configuration_complete"):
         story.extend(
             [
-                Paragraph(
+                _paragraph(
                     "ONVOLLEDIGE CONFIGURATIE: vul de brouwerij-, entrepot- en douanekantorgegevens aan via Configuratie.",
-                    body,
+                    small_bold,
                 ),
-                Spacer(1, 3 * mm),
+                Spacer(1, 2 * mm),
             ]
         )
     if data.get("plato_missing"):
         story.extend(
             [
-                Paragraph("PLATO ONTBREEKT: vul de graden Plato in via Basislijsten vóór indiening.", body),
-                Spacer(1, 3 * mm),
+                _paragraph("PLATO ONTBREEKT: vul de graden Plato in via Basislijsten vóór indiening.", small_bold),
+                Spacer(1, 2 * mm),
             ]
         )
-    story.extend(
+    batch_rows = [
         [
-            Paragraph("1. Brouwerij en belastingentrepot", section),
-            _table(
-                [
-                    ["Veld", "Gegevens"],
-                    ["Brouwerij", brewery.name if brewery else "—"],
-                    ["Ondernemingsnummer", brewery.enterprise_number if brewery else "—"],
-                    ["Adres", brewery.address if brewery else "—"],
-                    ["Jaarproductie (hl)", brewery.annual_production_hl if brewery else "—"],
-                    [
-                        "Kleine zelfstandige brouwerij",
-                        ("Ja" if brewery.independent_small_brewery else "Nee") if brewery else "—",
-                    ],
-                    ["Entrepotnummer / vergunning", warehouse.permit_number if warehouse else "—"],
-                    ["Entrepotstatus", warehouse.status if warehouse else "—"],
-                    [
-                        "Geldig van / tot",
-                        f"{warehouse.valid_from} / {warehouse.valid_to or '—'}" if warehouse else "—",
-                    ],
-                ],
-                [55, 119],
-                body,
-                header,
-            ),
-            Paragraph("2. Bevoegd douane- of hulpkantoor", section),
-            _table(
-                [
-                    ["Veld", "Gegevens"],
-                    ["Kantoor", office.name if office else "—"],
-                    ["Adres", office.address if office else "—"],
-                    ["Telefoon", office.phone if office else "—"],
-                    ["E-mail", office.email if office else "—"],
-                    ["Referentie", office.reference if office else "—"],
-                ],
-                [55, 119],
-                body,
-                header,
-            ),
-            Paragraph("3. Bier en basislijst", section),
-            _table(
-                [
-                    ["Veld", "Gegevens"],
-                    ["Handelsbenaming", beer.name],
-                    ["Graden Plato", data["plato"] if data["plato"] is not None else "ONTBREEKT"],
-                    ["Brouwrendement", beer.brewing_yield if beer.brewing_yield is not None else "—"],
-                    ["Basislijstversie", version.version_number],
-                    ["Status", version.status],
-                    ["Geldig vanaf", version.effective_from],
-                ],
-                [55, 119],
-                body,
-                header,
-            ),
-            Paragraph("4. Geplande brouwsels", section),
+            "Nummer van het brouwsel (3)",
+            "Begin van de werken in de roerkuip\ndatum\nuur",
+            "Bijeenbrengen van het wort\ndatum\nuur",
+            "Einde van het brouwsel\ndatum\nuur",
+            "Naam bier / liter / graden plato / opmerkingen",
         ]
-    )
-    batch_rows = [["Batch", "Productiedatum", "Volume (hl)", "Gistvat", "Status"]]
-    for batch in data["batches"]:
+    ]
+    for batch in batches:
+        mash_date, mash_time = _date_and_time(batch.mash_start_at, batch.production_date)
+        wort_date, wort_time = _date_and_time(batch.wort_at)
+        end_date, end_time = _date_and_time(batch.production_end_at)
+        batch_plato = _batch_plato(batch, plato)
+        liters = Decimal(str(batch.planned_volume_hl)) * Decimal("100")
         batch_rows.append(
             [
                 batch.batch_number,
-                batch.production_date,
-                batch.planned_volume_hl,
-                data["fermenter_names"].get(batch.id, batch.fermenter_id),
-                batch.status,
+                f"{mash_date}\n{mash_time}",
+                f"{wort_date}\n{wort_time}",
+                f"{end_date}\n{end_time}",
+                f"{beer.name} / {_number(liters)} l / "
+                f"{_number(batch_plato) if batch_plato is not None else 'ONTBREEKT'}P / "
+                f"{batch.remarks or '—'}",
             ]
         )
     if len(batch_rows) == 1:
-        batch_rows.append(["Geen toekomstige geplande batches", "—", "—", "—", "—"])
+        batch_rows.append(["—", "—", "—", "—", "Geen geplande brouwsels"])
     story.extend(
         [
-            _table(batch_rows, [34, 30, 25, 45, 40], body, header),
-            Paragraph("5. Grondstoffen per hectoliter afgewerkt product", section),
+            _table(batch_rows, [24, 35, 40, 40, 45], small, small_bold, header=True),
+            Spacer(1, 4 * mm),
+            _paragraph("Toelichting en modus vivendi:-", small_bold),
         ]
     )
+    email_addresses = _email_addresses(office)
+    first_email = email_addresses[0] if email_addresses else "—"
+    story.append(
+        _paragraph(
+            "Brouwaangifte (dag- of weekaangifte) 3 dagen voor het begin van de productie "
+            f"doormailen naar {first_email}",
+            small,
+        )
+    )
+    for email_address in email_addresses[1:]:
+        story.append(_paragraph(email_address, small))
+    story.extend(
+        [
+            Spacer(1, 2 * mm),
+            _paragraph(
+                "De brouwaangiften worden doorlopend genummerd vanaf 1 januari tot 31 december van hetzelfde jaar.",
+                small,
+            ),
+            _paragraph(
+                "Niet nodig wanneer verzonden met een herkenbaar of gekend e-mailadres van de verzender of de erkend entrepothouder.",
+                small,
+            ),
+            _paragraph(
+                "Ieder brouwsel krijgt een doorlopend nummer te beginnen met het eerste brouwsel van het kalenderjaar.",
+                small,
+            ),
+            _paragraph(
+                "Wijzigingen van de brouwgegevens zoals hierboven vermeld na indienen van de aangifte of bij het brouwen moeten zo snel als mogelijk worden gemeld, al dan niet met dit model van aangifte. (e-mail, telefoon, ..)",
+                small,
+            ),
+        ]
+    )
+    return story
+
+
+def _appendix_story(data, styles):
+    body, bold, small, small_bold, centered, title, section = styles
+    beer = data["beer"]
+    version = data["version"]
+    plato = data.get("plato", beer.plato)
+    story = [
+        PageBreak(),
+        _paragraph("Bijlage — basislijst en traceerbaarheid", title),
+        _paragraph("Deze bijlage is geen onderdeel van het officiële brouwaangifteformulier.", small),
+        Spacer(1, 3 * mm),
+        _paragraph("Bier en basislijst", section),
+        _table(
+            [
+                ["Veld", "Gegevens"],
+                ["Handelsbenaming", beer.name],
+                ["Graden Plato", _number(plato) if plato is not None else "ONTBREEKT"],
+                ["Brouwrendement", _number(beer.brewing_yield)],
+                ["Basislijstversie", version.version_number],
+                ["Status", version.status],
+                ["Geldig vanaf", version.effective_from],
+            ],
+            [55, 129],
+            body,
+            small_bold,
+            header=True,
+        ),
+        Spacer(1, 3 * mm),
+        _paragraph("Grondstoffen per hectoliter afgewerkt product", section),
+    ]
     ingredient_rows = [["Grondstof", "Categorie", "Hoeveelheid per hl", "Eenheid", "Vergistbaar"]]
     for row in data["lines"]:
         ingredient = row["ingredient"]
@@ -232,28 +329,36 @@ def render_brew_declaration_pdf(data: dict) -> bytes:
             [
                 ingredient.name if ingredient else line.ingredient_id,
                 ingredient.category if ingredient else "—",
-                line.quantity_per_hl,
+                _number(line.quantity_per_hl),
                 line.unit,
                 "Ja" if ingredient and ingredient.fermentable else "Nee",
             ]
         )
     story.extend(
         [
-            _table(ingredient_rows, [48, 30, 30, 22, 34], body, header),
-            Paragraph("6. Indiening en handtekening", section),
-            _table(
-                [
-                    ["Datum", "Handtekening erkende entrepothouder", "Ontvangst door bevoegde dienst"],
-                    ["", "", ""],
-                ],
-                [45, 70, 59],
-                body,
-                header,
-            ),
+            _table(ingredient_rows, [48, 30, 30, 22, 34], body, small_bold, header=True),
             Spacer(1, 4 * mm),
-            Paragraph(_text(OFFICIAL_SOURCES[0]), note),
-            Paragraph(_text(OFFICIAL_SOURCES[1]), note),
+            _paragraph(OFFICIAL_SOURCES[0], small),
+            _paragraph(OFFICIAL_SOURCES[1], small),
         ]
     )
+    return story
+
+
+def render_brew_declaration_pdf(data: dict) -> bytes:
+    styles = _styles()
+    buffer = io.BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=13 * mm,
+        leftMargin=13 * mm,
+        topMargin=8 * mm,
+        bottomMargin=18 * mm,
+        title=f"Brouwaangifte {data['beer'].name}",
+        author="Brouwerij Stock",
+    )
+    story = _official_form_story(data, styles)
+    story.extend(_appendix_story(data, styles))
     document.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return buffer.getvalue()

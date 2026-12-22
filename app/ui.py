@@ -779,6 +779,8 @@ def create_brewery_ui(
     name: str = Form(...),
     enterprise_number: str | None = Form(None),
     address: str | None = Form(None),
+    contact_person: str | None = Form(None),
+    production_location: str | None = Form(None),
     annual_production_hl: Decimal = Form(0),
     independent_small_brewery: str = Form("false"),
     db: Session = Depends(get_db),
@@ -791,6 +793,8 @@ def create_brewery_ui(
                 name=name,
                 enterprise_number=enterprise_number,
                 address=address,
+                contact_person=contact_person,
+                production_location=production_location,
                 annual_production_hl=annual_production_hl,
                 independent_small_brewery=form_boolean(independent_small_brewery),
             ),
@@ -804,6 +808,32 @@ def create_brewery_ui(
             BusinessRuleError("BREWERY_SAVE_FAILED", "Brouwerij kon niet worden opgeslagen"),
             configuration_context,
         )
+    return RedirectResponse(url="/configuration", status_code=303)
+
+
+@router.post("/ui/breweries/{brewery_id}", include_in_schema=False)
+def update_brewery_ui(
+    brewery_id: int,
+    name: str = Form(...),
+    enterprise_number: str | None = Form(None),
+    address: str | None = Form(None),
+    contact_person: str | None = Form(None),
+    production_location: str | None = Form(None),
+    annual_production_hl: Decimal = Form(0),
+    independent_small_brewery: str = Form("false"),
+    db: Session = Depends(get_db),
+):
+    brewery = db.get(Brewery, brewery_id)
+    if brewery is None:
+        return Response("Brouwerij not found", status_code=404)
+    brewery.name = name
+    brewery.enterprise_number = enterprise_number
+    brewery.address = address
+    brewery.contact_person = contact_person
+    brewery.production_location = production_location
+    brewery.annual_production_hl = annual_production_hl
+    brewery.independent_small_brewery = form_boolean(independent_small_brewery)
+    db.commit()
     return RedirectResponse(url="/configuration", status_code=303)
 
 

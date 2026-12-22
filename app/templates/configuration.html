@@ -12,6 +12,8 @@
     <label>Naam <input name="name" required></label>
     <label>Ondernemingsnummer <input name="enterprise_number"></label>
     <label>Adres <input name="address"></label>
+    <label>Ondertekenaar / brouwmeester <input name="contact_person"></label>
+    <label>Produktieplaats / gemeente <input name="production_location"></label>
     <label>Jaarproductie (hl) <input name="annual_production_hl" type="number" min="0" step="0.01" value="0" required></label>
     <label>Kleine onafhankelijke brouwerij
       <select name="independent_small_brewery"><option value="false">Nee</option><option value="true">Ja</option></select>
@@ -21,6 +23,23 @@
   <table><thead><tr><th>Naam</th><th>Ondernemingsnummer</th><th>Adres</th><th>Jaarproductie</th></tr></thead><tbody>
   {% for brewery in breweries %}<tr><td>{{ brewery.name }}</td><td>{{ brewery.enterprise_number or '—' }}</td><td>{{ brewery.address or '—' }}</td><td>{{ brewery.annual_production_hl }} hl</td></tr>{% endfor %}
   </tbody></table>
+  {% for brewery in breweries %}
+  <details>
+    <summary>{{ brewery.name }} bewerken</summary>
+    <form method="post" action="/ui/breweries/{{ brewery.id }}">
+      <label>Naam <input name="name" value="{{ brewery.name }}" required></label>
+      <label>Ondernemingsnummer <input name="enterprise_number" value="{{ brewery.enterprise_number or '' }}"></label>
+      <label>Adres <input name="address" value="{{ brewery.address or '' }}"></label>
+      <label>Ondertekenaar / brouwmeester <input name="contact_person" value="{{ brewery.contact_person or '' }}"></label>
+      <label>Produktieplaats / gemeente <input name="production_location" value="{{ brewery.production_location or '' }}"></label>
+      <label>Jaarproductie (hl) <input name="annual_production_hl" type="number" min="0" step="0.01" value="{{ brewery.annual_production_hl }}" required></label>
+      <label>Kleine onafhankelijke brouwerij
+        <select name="independent_small_brewery"><option value="false" {% if not brewery.independent_small_brewery %}selected{% endif %}>Nee</option><option value="true" {% if brewery.independent_small_brewery %}selected{% endif %}>Ja</option></select>
+      </label>
+      <button type="submit">Brouwerij bijwerken</button>
+    </form>
+  </details>
+  {% endfor %}
 </section>
 <section>
   <h2>Belastingentrepot en douanekantoor</h2>

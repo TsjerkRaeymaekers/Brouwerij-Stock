@@ -19,6 +19,8 @@ class BreweryCreate(BaseSchema):
     name: str
     enterprise_number: str | None = None
     address: str | None = None
+    contact_person: str | None = None
+    production_location: str | None = None
     annual_production_hl: Decimal = Decimal("0")
     independent_small_brewery: bool = False
 
@@ -165,6 +167,10 @@ class BatchCreate(BaseSchema):
     fermenter_id: int
     planned_volume_hl: Decimal
     production_date: date
+    mash_start_at: datetime | None = None
+    wort_at: datetime | None = None
+    production_end_at: datetime | None = None
+    remarks: str | None = None
 
 
 class FermenterTransferCreate(BaseSchema):
