@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from app.models import (
     BasislijstVersion,
@@ -195,6 +196,86 @@ def test_ui_ingredient_and_lot_forms(db, client):
     assert client.get("/inventory").status_code == 200
 
 
+def test_ingredient_list_search_and_pagination(db, client):
+    db.add_all(
+        Ingredient(name=f"Zone {index:02d}", category="mout", unit="kg")
+        for index in range(25)
+    )
+    db.commit()
+
+    first_page = client.get("/inventory?section=ingredients")
+    assert first_page.status_code == 200
+    assert 'name="q"' in first_page.text
+    assert "pagina 1 van 2" in first_page.text
+    assert "Zone 00" in first_page.text
+    assert "Zone 24" not in first_page.text
+    assert "page=2" in first_page.text
+
+    filtered = client.get("/inventory?section=ingredients&q=Zone")
+    assert "pagina 1 van 2" in filtered.text
+    assert "q=Zone&amp;page=2" in filtered.text
+
+    second_page = client.get("/inventory?section=ingredients&page=2")
+    assert second_page.status_code == 200
+    assert "Zone 24" in second_page.text
+    assert "Zone 00" not in second_page.text
+    assert "pagina 2 van 2" in second_page.text
+
+    search = client.get("/inventory?section=ingredients&q=Zone+24")
+    assert search.status_code == 200
+    assert "Zone 24" in search.text
+    assert "Zone 00" not in search.text
+    assert "pagina 1 van 1" in search.text
+
+
+def test_ingredient_details_can_be_edited_inline(db, client):
+    ingredient = Ingredient(
+        name="Oud",
+        category="mout",
+        unit="kg",
+        min_stock=1,
+        fermentable=False,
+    )
+    db.add(ingredient)
+    db.commit()
+    page = client.get("/inventory?section=ingredients&q=Oud")
+    assert page.status_code == 200
+    token = client.cookies.get("brewfather_csrf")
+    assert token
+    payload = {
+        "name": "Nieuw",
+        "category": "malt",
+        "unit": "g",
+        "min_stock": "2.5",
+        "fermentable": "true",
+        "q": "Oud",
+        "page": "1",
+    }
+    rejected = client.post(
+        f"/ui/ingredients/{ingredient.id}/details",
+        data=payload,
+        follow_redirects=False,
+    )
+    assert rejected.status_code == 403
+
+    response = client.post(
+        f"/ui/ingredients/{ingredient.id}/details",
+        data={**payload, "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert response.headers["location"] == "/inventory?section=ingredients&q=Oud"
+    db.refresh(ingredient)
+    assert ingredient.name == "Nieuw"
+    assert ingredient.category == "malt"
+    assert ingredient.unit == "g"
+    assert ingredient.min_stock == Decimal("2.5")
+    assert ingredient.fermentable is True
+    updated = client.get("/inventory?section=ingredients&q=Nieuw")
+    assert 'value="Nieuw"' in updated.text
+    assert 'name="fermentable"' in updated.text
+
+
 def test_workflow_sidebar_and_basislijst_sections(db, client):
     seed_demo(db)
     dashboard = client.get("/")
@@ -202,8 +283,8 @@ def test_workflow_sidebar_and_basislijst_sections(db, client):
     assert 'id="sidebar"' in dashboard.text
     assert "data-sidebar-toggle" in dashboard.text
     assert "Workflows" in dashboard.text
-    assert "/static/styles.css?v=workflow-3" in dashboard.text
-    assert "/static/app.js?v=workflow-3" in dashboard.text
+    assert "/static/styles.css?v=workflow-4" in dashboard.text
+    assert "/static/app.js?v=workflow-4" in dashboard.text
     batches = client.get("/batches")
     assert "data-batch-form" in batches.text
     overview = client.get("/basislijsten?section=overview")

@@ -7,11 +7,12 @@ import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import services
@@ -74,6 +75,7 @@ from app.pdf import render_brew_declaration_pdf, render_basislijst_pdf
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 BULK_BASISLIJST_ROWS = 6
+INGREDIENT_PAGE_SIZE = 20
 
 
 def create_record(db: Session, model, payload):
@@ -147,9 +149,54 @@ def _cached_brewfather_recipes(db: Session, folder: str) -> list[dict]:
     return recipes
 
 
-def inventory_context(db: Session):
+def inventory_ingredients_url(query: str = "", page: int = 1) -> str:
+    params = {"section": "ingredients"}
+    if query:
+        params["q"] = query
+    if page > 1:
+        params["page"] = str(page)
+    return f"/inventory?{urlencode(params)}"
+
+
+def inventory_context(db: Session, query: str = "", page: int = 1):
+    query = (query or "").strip()
+    ingredient_query = db.query(Ingredient)
+    if query:
+        pattern = f"%{query}%"
+        ingredient_query = ingredient_query.filter(
+            or_(
+                Ingredient.name.ilike(pattern),
+                Ingredient.category.ilike(pattern),
+                Ingredient.unit.ilike(pattern),
+            )
+        )
+    total = ingredient_query.count()
+    pages = max(1, (total + INGREDIENT_PAGE_SIZE - 1) // INGREDIENT_PAGE_SIZE)
+    current_page = min(max(page or 1, 1), pages)
+    ingredient_rows = (
+        ingredient_query.order_by(Ingredient.name, Ingredient.id)
+        .offset((current_page - 1) * INGREDIENT_PAGE_SIZE)
+        .limit(INGREDIENT_PAGE_SIZE)
+        .all()
+    )
     return {
-        "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
+        "ingredients": db.query(Ingredient).order_by(Ingredient.name, Ingredient.id).all(),
+        "ingredient_rows": ingredient_rows,
+        "query": query,
+        "pagination": {
+            "page": current_page,
+            "pages": pages,
+            "total": total,
+            "previous_url": (
+                inventory_ingredients_url(query, current_page - 1) if current_page > 1 else None
+            ),
+            "next_url": (
+                inventory_ingredients_url(query, current_page + 1)
+                if current_page < pages
+                else None
+            ),
+            "clear_url": inventory_ingredients_url(),
+        },
         "suppliers": db.query(Supplier).order_by(Supplier.name).all(),
         "alias_rows": [
             {
@@ -445,10 +492,24 @@ def error_page(template: str, request: Request, db: Session, exc: BusinessRuleEr
 
 
 @router.get("/inventory", include_in_schema=False)
-def inventory_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
-    return templates.TemplateResponse(
-        "inventory.html", {"request": request, **inventory_context(db), "error": error}
+def inventory_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    q: str = "",
+    page: int = 1,
+    error: str | None = None,
+):
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
+        "inventory.html",
+        {
+            "request": request,
+            **inventory_context(db, query=q, page=page),
+            "error": error,
+            "csrf_token": token,
+        },
     )
+    return with_csrf_cookie(request, response)
 
 
 @router.post("/ui/ingredients", include_in_schema=False)
@@ -490,6 +551,50 @@ def update_ingredient_fermentable_ui(
     ingredient.fermentable = fermentable
     db.commit()
     return RedirectResponse(url="/inventory?section=ingredients", status_code=303)
+
+
+@router.post(
+    "/ui/ingredients/{ingredient_id}/details",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def update_ingredient_details_ui(
+    request: Request,
+    ingredient_id: int,
+    name: str = Form(...),
+    category: str = Form(...),
+    unit: str = Form(...),
+    min_stock: Decimal = Form(0),
+    fermentable: bool = Form(False),
+    q: str = Form(""),
+    page: int = Form(1),
+    csrf_token: str | None = Form(None, alias="_csrf"),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf_token)
+    try:
+        services.update_ingredient(
+            db,
+            ingredient_id,
+            IngredientCreate(
+                name=name,
+                category=category,
+                unit=unit,
+                min_stock=min_stock,
+                fermentable=fermentable,
+            ),
+        )
+    except BusinessRuleError as exc:
+        return error_page(
+            "inventory.html",
+            request,
+            db,
+            exc,
+            inventory_context,
+            query=q,
+            page=page,
+        )
+    return RedirectResponse(url=inventory_ingredients_url(q, page), status_code=303)
 
 
 @router.post("/ui/ingredients/alias", include_in_schema=False)

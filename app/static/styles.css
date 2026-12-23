@@ -455,6 +455,26 @@ tbody tr:hover {
   padding: 0.55rem;
 }
 
+.ingredient-list {
+  min-width: 1080px;
+}
+
+.ingredient-list input {
+  min-height: 2.35rem;
+  padding: 0.45rem 0.5rem;
+}
+
+.ingredient-list input[type="checkbox"] {
+  width: 1.1rem;
+  min-height: 1.1rem;
+  height: 1.1rem;
+  padding: 0;
+}
+
+.ingredient-list td {
+  vertical-align: middle;
+}
+
 .message,
 .error {
   margin: 1rem 0;

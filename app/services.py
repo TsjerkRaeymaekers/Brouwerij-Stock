@@ -60,6 +60,7 @@ from app.schemas import (
     FermenterTransferCreate,
     FinishedGoodLotCreate,
     IncomingRow,
+    IngredientCreate,
     IngredientLotCreate,
     ReleaseCreate,
     ShipmentCreate,
@@ -262,6 +263,64 @@ def fermentable_for_category(category: str, name: str = "") -> bool:
     if any(word in text for word in _NON_FERMENTABLE_CATEGORY_WORDS):
         return False
     return any(word in text for word in _FERMENTABLE_CATEGORY_WORDS)
+
+
+def update_ingredient(
+    db: Session,
+    ingredient_id: int,
+    payload: IngredientCreate,
+) -> Ingredient:
+    ingredient = db.get(Ingredient, ingredient_id)
+    if ingredient is None:
+        raise BusinessRuleError("INGREDIENT_NOT_FOUND", "Grondstof bestaat niet")
+    try:
+        name = (payload.name or "").strip()
+        category = (payload.category or "").strip()
+        unit = (payload.unit or "").strip()
+        if not name or not category or not unit:
+            raise BusinessRuleError(
+                "INVALID_INGREDIENT",
+                "Naam, categorie en eenheid zijn verplicht",
+            )
+        if dec(payload.min_stock) < 0:
+            raise BusinessRuleError(
+                "INVALID_MIN_STOCK",
+                "Minimale voorraad mag niet negatief zijn",
+            )
+        normalized = normalize_alias(name)
+        if any(
+            other.id != ingredient.id and normalize_alias(other.name) == normalized
+            for other in db.query(Ingredient).all()
+        ):
+            raise BusinessRuleError(
+                "INGREDIENT_NAME_EXISTS",
+                "Er bestaat al een grondstof met deze naam",
+            )
+        if (
+            ingredient.unit.casefold() != unit.casefold()
+            and db.query(IngredientLot).filter_by(ingredient_id=ingredient.id).first()
+        ):
+            raise BusinessRuleError(
+                "INGREDIENT_UNIT_IN_USE",
+                "De eenheid kan niet worden gewijzigd zolang er lots voor deze grondstof bestaan",
+            )
+        ingredient.name = name
+        ingredient.category = category
+        ingredient.unit = unit
+        ingredient.min_stock = dec(payload.min_stock)
+        ingredient.fermentable = payload.fermentable
+        db.commit()
+    except BusinessRuleError:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise BusinessRuleError(
+            "INGREDIENT_SAVE_FAILED",
+            "De grondstoffiche kon niet worden opgeslagen",
+        ) from exc
+    db.refresh(ingredient)
+    return ingredient
 
 
 def normalize_alias(value: str) -> str:

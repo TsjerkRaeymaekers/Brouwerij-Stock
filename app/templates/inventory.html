@@ -39,13 +39,53 @@
 {% endif %}
 {% if section in ['all', 'ingredients'] %}
 <h2>Grondstof fiches</h2>
-<p class="muted">Alleen grondstoffen die als vergistbaar zijn gemarkeerd, verschijnen in het accijnsrapport.</p>
-<table>
-  <thead><tr><th>Grondstof</th><th>Categorie</th><th>Eenheid</th><th>Vergistbaar / accijns</th><th>Actie</th></tr></thead>
+<p class="muted">Alleen grondstoffen die als vergistbaar zijn gemarkeerd, verschijnen in het accijnsrapport. Pas de details rechtstreeks in een rij aan en klik op Opslaan.</p>
+<form method="get" action="/inventory" class="page-actions">
+  <input type="hidden" name="section" value="ingredients">
+  <label>Zoeken
+    <input type="search" name="q" value="{{ query }}" placeholder="Naam, categorie of eenheid">
+  </label>
+  <button type="submit">Zoeken</button>
+  {% if query %}<a href="{{ pagination.clear_url }}">Wis zoekfilter</a>{% endif %}
+</form>
+<p class="muted">{{ pagination.total }} resultaat{{ '' if pagination.total == 1 else 'en' }} · pagina {{ pagination.page }} van {{ pagination.pages }}</p>
+<div class="table-scroll">
+<table class="form-table ingredient-list">
+  <thead><tr><th>Grondstof</th><th>Categorie</th><th>Eenheid</th><th>Min. voorraad</th><th>Vergistbaar / accijns</th><th>Actie</th></tr></thead>
   <tbody>
-  {% for ingredient in ingredients %}<tr><td>{{ ingredient.name }}</td><td>{{ ingredient.category }}</td><td>{{ ingredient.unit }}</td><td>{{ 'Ja' if ingredient.fermentable else 'Nee' }}</td><td><form class="inline-form" method="post" action="/ui/ingredients/{{ ingredient.id }}/fermentable"><input type="checkbox" name="fermentable" value="true" aria-label="Vergistbaar {{ ingredient.name }}" {% if ingredient.fermentable %}checked{% endif %}><button type="submit">Opslaan</button></form></td></tr>{% endfor %}
+  {% for ingredient in ingredient_rows %}
+  <tr>
+    <td><input name="name" value="{{ ingredient.name }}" required form="ingredient-{{ ingredient.id }}" aria-label="Naam {{ ingredient.name }}"></td>
+    <td><input name="category" value="{{ ingredient.category }}" required form="ingredient-{{ ingredient.id }}" aria-label="Categorie {{ ingredient.name }}"></td>
+    <td><input name="unit" value="{{ ingredient.unit }}" required form="ingredient-{{ ingredient.id }}" aria-label="Eenheid {{ ingredient.name }}"></td>
+    <td><input name="min_stock" type="number" min="0" step="0.000001" value="{{ ingredient.min_stock }}" form="ingredient-{{ ingredient.id }}" aria-label="Minimale voorraad {{ ingredient.name }}"></td>
+    <td>
+      <label>
+        <input type="checkbox" name="fermentable" value="true" form="ingredient-{{ ingredient.id }}" aria-label="Vergistbaar / accijns {{ ingredient.name }}" {% if ingredient.fermentable %}checked{% endif %}>
+        <span>{{ 'Ja' if ingredient.fermentable else 'Nee' }}</span>
+      </label>
+    </td>
+    <td>
+      <form id="ingredient-{{ ingredient.id }}" method="post" action="/ui/ingredients/{{ ingredient.id }}/details" class="inline-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="q" value="{{ query }}">
+        <input type="hidden" name="page" value="{{ pagination.page }}">
+        <button type="submit" aria-label="Details {{ ingredient.name }} opslaan">Opslaan</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">Geen grondstoffiches gevonden.</td></tr>
+  {% endfor %}
   </tbody>
 </table>
+</div>
+{% if pagination.pages > 1 %}
+<nav class="page-actions" aria-label="Paginering grondstoffiches">
+  {% if pagination.previous_url %}<a class="button" href="{{ pagination.previous_url }}">← Vorige</a>{% endif %}
+  {% if pagination.next_url %}<a class="button" href="{{ pagination.next_url }}">Volgende →</a>{% endif %}
+</nav>
+{% endif %}
 {% endif %}
 {% if section in ['all', 'aliases'] %}
 <section>
@@ -84,7 +124,7 @@
 {% endif %}
 {% if section == 'overview' %}
 <div class="cards workflow-actions">
-  <div class="card"><strong>Fiches</strong><p class="muted">Grondstoffen toevoegen en vergistbaarheid instellen.</p><a href="/inventory?section=ingredients">Fiches beheren</a></div>
+  <div class="card"><strong>Fiches</strong><p class="muted">Grondstoffen toevoegen, details bewerken en vergistbaarheid instellen.</p><a href="/inventory?section=ingredients">Fiches beheren</a></div>
   <div class="card"><strong>Ontvangst</strong><p class="muted">Een grondstoflot registreren.</p><a href="/inventory?section=receipts">Ontvangst registreren</a></div>
   <div class="card"><strong>Aliassen</strong><p class="muted">Leveranciersnamen gekoppeld houden.</p><a href="/inventory?section=aliases">Aliassen beheren</a></div>
 </div>
