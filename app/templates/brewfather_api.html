@@ -16,6 +16,7 @@
 <p><a class="button" href="/configuration">Open Configuratie</a></p>
 {% else %}
 <p>Selecteer welke recepten je als nieuwe basislijstversie wilt toevoegen. Er wordt niets automatisch geïmporteerd of overschreven.</p>
+<p>Geselecteerde map: <strong>{{ brewfather_folder }}</strong> (inclusief submappen). Recepten uit andere mappen worden niet getoond.</p>
 {% if recipes %}
 <form method="post" action="/ui/brewfather-api/import">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -58,7 +59,7 @@
   <button type="submit">Geselecteerde recepten importeren</button>
 </form>
 {% elif not error %}
-<p>Geen Brewfather-recepten gevonden.</p>
+<p>Geen Brewfather-recepten gevonden in map {{ brewfather_folder }}.</p>
 {% endif %}
 <section>
   <h2>Basislijsten controleren</h2>

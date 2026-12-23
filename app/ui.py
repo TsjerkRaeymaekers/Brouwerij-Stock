@@ -89,7 +89,7 @@ def form_boolean(value) -> bool:
 
 
 _CSRF_COOKIE = "brewfather_csrf"
-_BREWFATHER_RECIPES_CACHE = {"expires_at": 0.0, "recipes": []}
+_BREWFATHER_RECIPES_CACHE = {"expires_at": 0.0, "recipes": [], "folder": None}
 
 
 def require_loopback(request: Request) -> None:
@@ -133,12 +133,16 @@ def validate_csrf(request: Request, supplied) -> None:
         raise HTTPException(status_code=403, detail="Ongeldige CSRF-token")
 
 
-def _cached_brewfather_recipes(db: Session) -> list[dict]:
+def _cached_brewfather_recipes(db: Session, folder: str) -> list[dict]:
     now = time.monotonic()
-    if now < _BREWFATHER_RECIPES_CACHE["expires_at"]:
+    if (
+        now < _BREWFATHER_RECIPES_CACHE["expires_at"]
+        and _BREWFATHER_RECIPES_CACHE.get("folder") == folder
+    ):
         return _BREWFATHER_RECIPES_CACHE["recipes"]
-    recipes = services.list_brewfather_recipes(db)
+    recipes = services.list_brewfather_recipes(db, folder=folder)
     _BREWFATHER_RECIPES_CACHE["recipes"] = recipes
+    _BREWFATHER_RECIPES_CACHE["folder"] = folder
     _BREWFATHER_RECIPES_CACHE["expires_at"] = now + 30
     return recipes
 
@@ -867,12 +871,13 @@ def save_brewfather_credentials_ui(
     request: Request,
     user_id: str = Form(...),
     api_key: str | None = Form(None),
+    folder: str = Form("Master"),
     csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf_token)
     try:
-        services.save_brewfather_credentials(db, user_id, api_key)
+        services.save_brewfather_credentials(db, user_id, api_key, folder=folder)
     except BusinessRuleError as exc:
         return error_page("configuration.html", request, db, exc, configuration_context)
     return RedirectResponse(
@@ -1367,7 +1372,7 @@ def brewfather_api_page(
     brewfather_warnings = []
     if connection["brewfather_configured"]:
         try:
-            raw_recipes = _cached_brewfather_recipes(db)
+            raw_recipes = _cached_brewfather_recipes(db, connection["brewfather_folder"])
             recipes = [
                 _brewfather_api_summary(raw_recipe)
                 for raw_recipe in raw_recipes
@@ -1427,9 +1432,10 @@ async def import_brewfather_api_recipes(
         )
     prepared = []
     errors = []
+    folder = services.brewfather_connection_info(db)["brewfather_folder"]
     for recipe_id in recipe_ids:
         try:
-            raw_recipe = services.get_brewfather_recipe(db, recipe_id)
+            raw_recipe = services.get_brewfather_recipe(db, recipe_id, folder=folder)
             recipe = services.brewfather_recipe_from_api(raw_recipe)
         except BusinessRuleError as exc:
             errors.append(f"{recipe_id}: {exc.message}")

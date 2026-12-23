@@ -885,7 +885,18 @@ def _brewfather_get(db: Session, path: str, params: dict | None = None):
         ) from exc
 
 
-def list_brewfather_recipes(db: Session) -> list[dict]:
+def brewfather_recipe_matches_folder(raw_recipe: dict, folder: str) -> bool:
+    if folder != brewfather_security.BREWFATHER_FOLDER_MASTER:
+        return False
+    if "path" not in raw_recipe:
+        return True
+    path = str(raw_recipe.get("path") or "").replace("\\", "/").strip().strip("/")
+    return path == brewfather_security.BREWFATHER_FOLDER_MASTER or path.startswith(
+        f"{brewfather_security.BREWFATHER_FOLDER_MASTER}/"
+    )
+
+
+def list_brewfather_recipes(db: Session, folder: str | None = None) -> list[dict]:
     recipes = []
     start_after = None
     while True:
@@ -900,21 +911,29 @@ def list_brewfather_recipes(db: Session) -> list[dict]:
             )
         recipes.extend(payload)
         if len(payload) < 50:
-            return recipes
+            break
         start_after = _api_text(payload[-1].get("_id"))
         if not start_after:
             raise BusinessRuleError(
                 "BREWFATHER_RESPONSE_INVALID",
                 "Brewfather API gaf geen paginering-ID",
             )
+    if folder is None:
+        return recipes
+    return [recipe for recipe in recipes if brewfather_recipe_matches_folder(recipe, folder)]
 
 
-def get_brewfather_recipe(db: Session, recipe_id: str) -> dict:
+def get_brewfather_recipe(db: Session, recipe_id: str, folder: str | None = None) -> dict:
     payload = _brewfather_get(db, f"/recipes/{quote(recipe_id, safe='')}")
     if not isinstance(payload, dict):
         raise BusinessRuleError(
             "BREWFATHER_RESPONSE_INVALID",
             "Brewfather API gaf een ongeldig recept",
+        )
+    if folder is not None and not brewfather_recipe_matches_folder(payload, folder):
+        raise BusinessRuleError(
+            "BREWFATHER_FOLDER_MISMATCH",
+            "Alleen recepten uit de map Master kunnen worden geïmporteerd",
         )
     return payload
 
@@ -1417,8 +1436,15 @@ def check_brewfather_recipes(
     versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id).all()
     if not versions:
         return []
+    folder = brewfather_connection_info(db)["brewfather_folder"]
     if current_recipes is None:
-        current_recipes = list_brewfather_recipes(db)
+        current_recipes = list_brewfather_recipes(db, folder=folder)
+    else:
+        current_recipes = [
+            recipe
+            for recipe in current_recipes
+            if brewfather_recipe_matches_folder(recipe, folder)
+        ]
     current_by_id = {
         _api_text(recipe.get("_id")): recipe
         for recipe in current_recipes

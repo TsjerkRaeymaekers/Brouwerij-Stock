@@ -12,6 +12,12 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Brewfather UserID <input name="user_id" value="{{ brewfather_user_id }}" required></label>
     <label>API key <input name="api_key" type="password" autocomplete="off" placeholder="{{ 'Bestaande key behouden' if brewfather_configured else 'Brewfather API key' }}"></label>
+    <label>Brewfather-map
+      <select name="folder" required>
+        <option value="Master" {% if brewfather_folder == 'Master' %}selected{% endif %}>Master (inclusief submappen)</option>
+      </select>
+    </label>
+    <p class="muted">Alleen recepten in Master en de submappen daarvan worden getoond, geïmporteerd en gecontroleerd.</p>
     <button type="submit">Brewfather-inloggegevens opslaan</button>
   </form>
   {% if brewfather_configured %}<p class="message">Brewfather API is geconfigureerd. <a href="/basislijsten/brewfather-api">Recepten selecteren en importeren</a></p>{% endif %}

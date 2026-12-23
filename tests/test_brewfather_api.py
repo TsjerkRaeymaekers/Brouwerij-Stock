@@ -20,6 +20,7 @@ def brewfather_secret_key(monkeypatch):
 def clear_brewfather_cache():
     ui_module._BREWFATHER_RECIPES_CACHE["recipes"] = []
     ui_module._BREWFATHER_RECIPES_CACHE["expires_at"] = 0.0
+    ui_module._BREWFATHER_RECIPES_CACHE["folder"] = None
 
 
 def recipe_payload():
@@ -28,6 +29,7 @@ def recipe_payload():
         "_versionNumber": "1",
         "_rev": "rev-1",
         "name": "API Bier",
+        "path": "/Master",
         "batchSize": 20,
         "og": 1.050,
         "efficiency": 75,
@@ -103,6 +105,84 @@ def test_brewfather_credentials_are_configured_without_rendering_key(db, client)
     assert stored_key.value != "test-only-key"
     services.save_brewfather_credentials(db, "user-1", "")
     assert services.get_brewfather_credentials(db) == ("user-1", "test-only-key")
+
+
+def test_brewfather_folder_configuration_is_limited_to_master(db, client):
+    token = csrf_token(client, "/configuration")
+    page = client.get("/configuration")
+    assert 'name="folder"' in page.text
+    assert "Master (inclusief submappen)" in page.text
+    response = client.post(
+        "/ui/brewfather-api/credentials",
+        data={
+            "user_id": "user-1",
+            "api_key": "test-only-key",
+            "folder": "Master",
+            "_csrf": token,
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    setting = db.query(AppSetting).filter_by(key="brewfather.folder").one()
+    assert setting.value == "Master"
+    assert services.brewfather_connection_info(db)["brewfather_folder"] == "Master"
+    rejected = client.post(
+        "/ui/brewfather-api/credentials",
+        data={
+            "user_id": "user-1",
+            "api_key": "",
+            "folder": "Private",
+            "_csrf": token,
+        },
+        follow_redirects=False,
+    )
+    assert rejected.status_code == 409
+    assert "Alleen de Brewfather-map Master is toegestaan" in rejected.text
+    assert db.query(AppSetting).filter_by(key="brewfather.folder").one().value == "Master"
+
+
+def test_brewfather_folder_filter_handles_paths_and_legacy_recipes():
+    assert services.brewfather_recipe_matches_folder({"path": "Master"}, "Master")
+    assert services.brewfather_recipe_matches_folder({"path": "/Master/Archief"}, "Master")
+    assert services.brewfather_recipe_matches_folder({}, "Master")
+    assert not services.brewfather_recipe_matches_folder({"path": "/Private"}, "Master")
+    assert not services.brewfather_recipe_matches_folder({"path": ""}, "Master")
+    assert not services.brewfather_recipe_matches_folder({"path": "/Default"}, "Master")
+
+
+def test_brewfather_selection_only_shows_master_and_subfolders(db, client, brewfather_api):
+    nested = deepcopy(recipe_payload())
+    nested.update({"_id": "bf-nested", "name": "Nested Beer", "path": "/Master/Archief"})
+    private = deepcopy(recipe_payload())
+    private.update({"_id": "bf-private", "name": "Private Beer", "path": "/Private"})
+    default = deepcopy(recipe_payload())
+    default.update({"_id": "bf-default", "name": "Default Beer", "path": ""})
+    brewfather_api["recipes"] = [recipe_payload(), nested, private, default]
+    services.save_brewfather_credentials(db, "user-1", "test-only-key")
+    page = client.get("/basislijsten/brewfather-api")
+    assert page.status_code == 200
+    assert "API Bier" in page.text
+    assert "Nested Beer" in page.text
+    assert "Private Beer" not in page.text
+    assert "Default Beer" not in page.text
+    assert "Geselecteerde map: <strong>Master</strong>" in page.text
+
+
+def test_brewfather_import_rejects_recipe_outside_master(db, client, brewfather_api):
+    private = recipe_payload()
+    private.update({"_id": "bf-private", "name": "Private Beer", "path": "/Private"})
+    brewfather_api["recipes"] = [private]
+    services.save_brewfather_credentials(db, "user-1", "test-only-key")
+    token = csrf_token(client, "/configuration")
+    response = client.post(
+        "/ui/brewfather-api/import",
+        data={"recipe_ids": ["bf-private"], "status": "DRAFT", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 409
+    assert "Alleen recepten uit de map Master kunnen worden geïmporteerd" in response.text
+    assert db.query(BasislijstVersion).count() == 0
+    assert db.query(IncomingDocument).count() == 0
 
 
 def test_brewfather_api_selection_and_import(db, client, brewfather_api):
