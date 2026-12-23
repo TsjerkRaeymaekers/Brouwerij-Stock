@@ -127,6 +127,43 @@ def test_batch_ui_requires_an_active_basislijst(db, client):
     assert db.query(Batch).filter_by(batch_number="UI-NO-ACTIVE").first() is None
 
 
+def test_basislijst_conflict_can_be_resolved(db, client):
+    beer = Beer(name="Conflictbier")
+    db.add(beer)
+    db.flush()
+    first = BasislijstVersion(
+        beer_id=beer.id,
+        version_number="1",
+        status="ACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    second = BasislijstVersion(
+        beer_id=beer.id,
+        version_number="2",
+        status="APPROVED",
+        effective_from=date(2026, 2, 1),
+    )
+    db.add_all([first, second])
+    db.commit()
+
+    page = client.get("/basislijsten")
+    assert page.status_code == 200
+    assert "Meerdere actieve basislijsten" in page.text
+    token = client.cookies.get("brewfather_csrf")
+    assert token
+    response = client.post(
+        f"/ui/basislijsten/{beer.id}/resolve-active",
+        data={"version_id": str(second.id), "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    db.refresh(first)
+    db.refresh(second)
+    assert first.status == "INACTIVE"
+    assert second.status == "APPROVED"
+    assert "Meerdere actieve basislijsten" not in client.get("/basislijsten").text
+
+
 def test_ui_ingredient_and_lot_forms(db, client):
     response = client.post(
         "/ui/ingredients",

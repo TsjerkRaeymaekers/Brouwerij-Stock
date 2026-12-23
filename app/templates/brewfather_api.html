@@ -15,7 +15,7 @@
 <p>Configureer eerst je Brewfather UserID en API key met de scope <code>recipes.read</code>.</p>
 <p><a class="button" href="/configuration?section=integrations">Open Configuratie</a></p>
 {% else %}
-<p>Selecteer welke recepten je als nieuwe basislijstversie wilt toevoegen. Er wordt niets automatisch geïmporteerd of overschreven.</p>
+<p>Selecteer welke recepten je als nieuwe basislijstversie wilt toevoegen. Controleer de ingrediëntdetails en vergistbaarheid vóór de import.</p>
 <p>Geselecteerde map: <strong>{{ brewfather_folder }}</strong> (inclusief submappen). Recepten uit andere mappen worden niet getoond.</p>
 {% if recipes %}
 <form method="post" action="/ui/brewfather-api/import">
@@ -43,8 +43,8 @@
             {% if recipe.warnings %}<ul>{% for warning in recipe.warnings %}<li class="error">{{ warning }}</li>{% endfor %}</ul>{% endif %}
             {% if recipe.recipe_items %}
             <table>
-              <thead><tr><th>Grondstof</th><th>Per hl</th><th>Na gisting</th></tr></thead>
-              <tbody>{% for item in recipe.recipe_items %}<tr><td>{{ item.ingredient }}</td><td>{{ item.quantity_per_hl }} {{ item.unit }}</td><td>{{ 'Ja' if item.post_fermentation else 'Nee' }}</td></tr>{% endfor %}</tbody>
+              <thead><tr><th>Grondstof</th><th>Per hl</th><th>Vergistbaar</th><th>Na gisting</th></tr></thead>
+              <tbody>{% for item in recipe.recipe_items %}<tr><td>{{ item.ingredient }}</td><td>{{ item.quantity_per_hl }} {{ item.unit }}</td><td>{{ 'Ja' if item.fermentable else 'Nee' }}</td><td>{{ 'Ja' if item.post_fermentation else 'Nee' }}</td></tr>{% endfor %}</tbody>
             </table>
             {% else %}<p>Geen importeerbare ingrediëntregels.</p>{% endif %}
           </details>

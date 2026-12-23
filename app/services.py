@@ -945,6 +945,12 @@ def _api_text(value) -> str | None:
     return text or None
 
 
+def _api_boolean(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().casefold() in {"1", "true", "yes", "on", "ja"}
+    return bool(value)
+
+
 def _positive_decimal(value, label: str) -> Decimal:
     try:
         number = Decimal(str(value))
@@ -1045,12 +1051,18 @@ def brewfather_recipe_from_api(raw_recipe: dict) -> BrewfatherRecipe:
                 warnings.append(f"{ingredient}: hoeveelheid per hl is te klein; regel overgeslagen")
                 continue
             category = _api_text(entry.get("grainCategory") or entry.get("type")) or default_category
-            if collection == "fermentables":
-                fermentable = not bool(entry.get("notFermentable")) and fermentable_for_category(
-                    category, ingredient
+            classification_category = " ".join(
+                part
+                for part in (
+                    _api_text(entry.get("grainCategory")),
+                    _api_text(entry.get("type")),
                 )
+                if part
+            ) or category
+            if collection == "fermentables":
+                fermentable = not _api_boolean(entry.get("notFermentable"))
             elif collection == "miscs":
-                fermentable = fermentable_for_category(category, ingredient)
+                fermentable = fermentable_for_category(classification_category, ingredient)
             else:
                 fermentable = False
             use = (_api_text(entry.get("use")) or "").casefold()
@@ -1166,6 +1178,10 @@ _BASISLIJST_STATUSES = {"DRAFT", "ACTIVE", "APPROVED", "INACTIVE"}
 _ACTIVE_BASISLIJST_STATUSES = {"ACTIVE", "APPROVED"}
 
 
+def _lock_basislijst_beer(db: Session, beer_id: int) -> None:
+    db.query(Beer).filter(Beer.id == beer_id).with_for_update().first()
+
+
 def _deactivate_previous_basislijst_versions(db: Session, version: BasislijstVersion) -> None:
     if version.status not in _ACTIVE_BASISLIJST_STATUSES:
         return
@@ -1180,6 +1196,7 @@ def _deactivate_previous_basislijst_versions(db: Session, version: BasislijstVer
 
 
 def create_basislijst_version(db: Session, payload: BasislijstVersionCreate) -> BasislijstVersion:
+    _lock_basislijst_beer(db, payload.beer_id)
     version = BasislijstVersion(**payload.model_dump())
     try:
         db.add(version)
@@ -1199,6 +1216,7 @@ def update_basislijst_status(db: Session, version_id: int, status: str) -> Basis
     version = db.get(BasislijstVersion, version_id)
     if version is None:
         raise BusinessRuleError("BASISLIJST_NOT_FOUND", "Basislijstversie bestaat niet")
+    _lock_basislijst_beer(db, version.beer_id)
     try:
         version.status = status
         db.flush()
@@ -1209,6 +1227,56 @@ def update_basislijst_status(db: Session, version_id: int, status: str) -> Basis
         raise
     db.refresh(version)
     return version
+
+
+def active_basislijst_conflicts(db: Session) -> list[list[BasislijstVersion]]:
+    versions = (
+        db.query(BasislijstVersion)
+        .filter(BasislijstVersion.status.in_(_ACTIVE_BASISLIJST_STATUSES))
+        .order_by(BasislijstVersion.beer_id, BasislijstVersion.id)
+        .all()
+    )
+    grouped: dict[int, list[BasislijstVersion]] = {}
+    for version in versions:
+        grouped.setdefault(version.beer_id, []).append(version)
+    return [group for group in grouped.values() if len(group) > 1]
+
+
+def resolve_basislijst_conflict(db: Session, beer_id: int, version_id: int) -> BasislijstVersion:
+    version = db.get(BasislijstVersion, version_id)
+    if version is None:
+        raise BusinessRuleError("BASISLIJST_NOT_FOUND", "Basislijstversie bestaat niet")
+    if version.beer_id != beer_id:
+        raise BusinessRuleError(
+            "BASISLIJST_MISMATCH",
+            "De geselecteerde versie hoort bij een andere biernaam",
+        )
+    if version.status not in _ACTIVE_BASISLIJST_STATUSES:
+        raise BusinessRuleError(
+            "BASISLIJST_NOT_ACTIVE",
+            "Kies een actieve of goedgekeurde basislijstversie",
+        )
+    return update_basislijst_status(db, version_id, version.status)
+
+
+def basislijst_report_rows(db: Session) -> list[dict]:
+    versions = (
+        db.query(BasislijstVersion)
+        .join(Beer, BasislijstVersion.beer_id == Beer.id)
+        .order_by(Beer.name, BasislijstVersion.effective_from, BasislijstVersion.id)
+        .all()
+    )
+    return [
+        {
+            "version": version,
+            "beer": version.beer,
+            "lines": [
+                {"line": line, "ingredient": db.get(Ingredient, line.ingredient_id)}
+                for line in version.lines
+            ],
+        }
+        for version in versions
+    ]
 
 
 def create_basislijst_lines(db: Session, payloads: list[BasislijstLineCreate]) -> list[BasislijstLine]:
@@ -1288,6 +1356,7 @@ def import_brewfather_recipe(
                 beer.plato = payload.plato
             if should_update_beer and payload.brewing_yield is not None:
                 beer.brewing_yield = payload.brewing_yield
+        _lock_basislijst_beer(db, beer.id)
         version_number = _unique_basislijst_version_number(
             db,
             beer.id,
@@ -1344,6 +1413,8 @@ def import_brewfather_recipe(
                     "UNIT_MISMATCH",
                     f"Eenheid voor {ingredient.name} is {ingredient.unit}, niet {item.unit}",
                 )
+            if item.fermentable and not ingredient.fermentable:
+                ingredient.fermentable = True
             db.add(
                 BasislijstLine(
                     basislijst_version_id=version.id,

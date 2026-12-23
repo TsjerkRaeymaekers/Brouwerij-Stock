@@ -24,6 +24,23 @@
 <p>Beheer per biernaam de graden Plato en de hoeveelheden en aard van de grondstoffen per hectoliter eindproduct. Een biernaam is de unieke naam van het bier, bijvoorbeeld ‘Tripel’. Elke basislijstversie hangt aan deze biernaam. <a href="/reports/basislijst">Printbaar basislijstrapport</a>.</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
+<p><a href="/reports/basis-lijsten/pdf">Download alle versies (PDF)</a></p>
+{% if basislijst_conflicts %}
+<section class="error" id="basislijst-conflicten">
+  <h2>Meerdere actieve basislijsten</h2>
+  <p>Er zijn oude of gelijktijdige activaties nog aanwezig in de database. Kies per biernaam één versie; de andere actieve of goedgekeurde versies worden automatisch inactief.</p>
+  {% for conflict in basislijst_conflicts %}
+  <form method="post" action="/ui/basislijsten/{{ conflict.beer_id }}/resolve-active">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <p><strong>{{ conflict.beer.name if conflict.beer else 'Onbekende biernaam' }}</strong></p>
+    {% for version in conflict.versions %}
+    <label><input type="radio" name="version_id" value="{{ version.id }}" required> Versie {{ version.version_number }} ({{ version.status }})</label>
+    {% endfor %}
+    <button type="submit">Herstel met de geselecteerde versie</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
 {% if section in ['all', 'import'] %}
 <section>
   <h2>Brewfather API</h2>

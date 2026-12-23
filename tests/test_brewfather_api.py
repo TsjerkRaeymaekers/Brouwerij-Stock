@@ -227,6 +227,48 @@ def test_brewfather_api_selection_and_import(db, client, brewfather_api):
     assert brewfather_api["requests"][0]["headers"]["Authorization"].startswith("Basic ")
 
 
+def test_brewfather_api_malt_names_are_fermentable_and_correct_existing(db):
+    raw_recipe = recipe_payload()
+    raw_recipe["fermentables"] = [
+        {
+            "name": "Pilsen MD",
+            "amount": 5,
+            "type": "Grain",
+            "grainCategory": "Pilsner",
+        },
+        {
+            "name": "Melanoin",
+            "amount": 1,
+            "type": "Grain",
+            "grainCategory": "Melanoidin",
+        },
+    ]
+    recipe = services.brewfather_recipe_from_api(raw_recipe)
+    malt_items = {
+        item.ingredient: item.fermentable
+        for item in recipe.items
+        if item.ingredient in {"Pilsen MD", "Melanoin"}
+    }
+    assert malt_items == {"Pilsen MD": True, "Melanoin": True}
+
+    for name in malt_items:
+        db.add(Ingredient(name=name, category="MISC", unit="kg", fermentable=False))
+    db.commit()
+    document = IncomingDocument(
+        document_type="BREWFATHER_API",
+        file_name="mout.json",
+        content_type="application/json",
+        file_data=b"{}",
+        status="REVIEW",
+    )
+    db.add(document)
+    db.commit()
+    services.import_brewfather_recipe(db, document, recipe)
+
+    assert db.query(Ingredient).filter_by(name="Pilsen MD").one().fermentable is True
+    assert db.query(Ingredient).filter_by(name="Melanoin").one().fermentable is True
+
+
 def test_brewfather_check_warns_for_new_version_and_difference(db, client, brewfather_api):
     services.save_brewfather_credentials(db, "user-1", "test-only-key")
     raw_recipe = recipe_payload()

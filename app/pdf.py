@@ -362,3 +362,108 @@ def render_brew_declaration_pdf(data: dict) -> bytes:
     story.extend(_appendix_story(data, styles))
     document.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return buffer.getvalue()
+
+
+def _basislijst_footer(canvas, doc):
+    canvas.saveState()
+    canvas.setFont("Helvetica", 7)
+    canvas.setFillColor(colors.black)
+    canvas.drawString(13 * mm, 9 * mm, "Concept accijnsbasislijsten — controleer de actuele wetgeving")
+    canvas.drawRightString(197 * mm, 9 * mm, f"Pagina {doc.page}")
+    canvas.restoreState()
+
+
+def _basislijst_date(value):
+    return value.strftime("%d/%m/%Y") if value else "—"
+
+
+def render_basislijst_pdf(rows: list[dict]) -> bytes:
+    body, bold, small, small_bold, centered, title, section = _styles()
+    buffer = io.BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=13 * mm,
+        leftMargin=13 * mm,
+        topMargin=8 * mm,
+        bottomMargin=18 * mm,
+        title="Accijnsbasislijsten",
+        author="Brouwerij Stock",
+    )
+    story = [
+        _paragraph("Accijnsbasislijsten", title),
+        _paragraph("Geconsolideerd overzicht van alle basislijstversies", section),
+        _paragraph(
+            "Alle statussen zijn opgenomen. Voor de accijnsadministratie worden alleen "
+            "grondstoffen weergegeven die in de grondstoffiche als vergistbaar zijn gemarkeerd.",
+            small,
+        ),
+        _paragraph(
+            "Concept voor controle: raadpleeg de actuele accijnswetgeving en de bevoegde dienst "
+            "vóór gebruik als officieel document.",
+            small,
+        ),
+        Spacer(1, 4 * mm),
+    ]
+    if not rows:
+        story.append(_paragraph("Geen basislijsten geregistreerd.", body))
+    for index, row in enumerate(rows):
+        if index:
+            story.append(PageBreak())
+        version = row["version"]
+        beer = row["beer"]
+        story.extend(
+            [
+                _paragraph(
+                    f"{beer.name if beer else 'Onbekende biernaam'} — basislijst {version.version_number}",
+                    section,
+                ),
+                _table(
+                    [
+                        ["Veld", "Gegevens"],
+                        ["Biernaam", beer.name if beer else "—"],
+                        ["Basislijstversie", version.version_number],
+                        ["Status", version.status],
+                        ["Geldig vanaf", _basislijst_date(version.effective_from)],
+                        ["Geldig tot", _basislijst_date(version.effective_to)],
+                        [
+                            "Graden Plato",
+                            _number(beer.plato) if beer and beer.plato is not None else "—",
+                        ],
+                        ["Brouwrendement", _number(beer.brewing_yield) if beer else "—"],
+                        ["Documentreferentie", version.document_reference or "—"],
+                    ],
+                    [55, 129],
+                    body,
+                    small_bold,
+                    header=True,
+                ),
+                Spacer(1, 3 * mm),
+                _paragraph("Vergistbare grondstoffen per hectoliter afgewerkt product", small_bold),
+            ]
+        )
+        ingredient_rows = [
+            ["Grondstof", "Categorie", "Hoeveelheid per hl", "Eenheid", "Na gisting"]
+        ]
+        for line_row in row["lines"]:
+            ingredient = line_row["ingredient"]
+            if not ingredient or not ingredient.fermentable:
+                continue
+            line = line_row["line"]
+            ingredient_rows.append(
+                [
+                    ingredient.name,
+                    ingredient.category,
+                    _number(line.quantity_per_hl),
+                    line.unit,
+                    "Ja" if line.post_fermentation else "Nee",
+                ]
+            )
+        if len(ingredient_rows) == 1:
+            story.append(_paragraph("Geen vergistbare grondstoffen gemarkeerd voor deze versie.", body))
+        else:
+            story.append(
+                _table(ingredient_rows, [48, 32, 32, 22, 50], body, small_bold, header=True)
+            )
+    document.build(story, onFirstPage=_basislijst_footer, onLaterPages=_basislijst_footer)
+    return buffer.getvalue()

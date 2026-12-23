@@ -509,6 +509,11 @@ def test_excise_report_filters_non_fermentable_ingredients(db, client):
     consolidated = client.get("/reports/all")
     assert "Filter Mout" in consolidated.text
     assert "Filter Hop" not in consolidated.text
+    pdf = client.get("/reports/basis-lijsten/pdf")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"].startswith("application/pdf")
+    assert pdf.headers["content-disposition"].startswith("attachment")
+    assert pdf.content.startswith(b"%PDF")
 
 
 def test_supplier_alias_uses_canonical_ingredient(db):

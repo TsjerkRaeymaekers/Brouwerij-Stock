@@ -34,6 +34,7 @@ De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindp
 - `/reports/verliezen`: overzicht van WIP-verliezen en autoriteitsmeldingen.
 - `/configuration`: eenmalig brouwerij-, belastingentrepot- en douanekantorgegevens instellen, naast tarieven en verpakkingsregels. Hier kun je ook je Brewfather UserID en API key met scope `recipes.read` opslaan; de key wordt niet in de pagina getoond.
 - `/reports/all`: geconsolideerde, printbare accijnsrapporten voor brouwersgegevens, basislijsten, brouwaangifte, voorraadfiches, werkregister, verliezen en AC4.
+- `/reports/basis-lijsten/pdf`: download een geconsolideerd PDF-rapport met alle basislijstversies, hun statussen en geldigheidsperioden, en de vergistbare grondstoffen per hectoliter. Bestaande dubbele actieve versies kun je bovenaan `/basislijsten` expliciet herstellen door één versie te kiezen; de andere worden inactief.
 
 CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantity`. Optionele kolommen zijn `category`, `expiry_date`, `supplier`, `delivery_note` en `received_at`; een voorbeeld is beschikbaar via `/incoming/template.csv`.
 
@@ -42,6 +43,8 @@ CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantit
 Maak in Brewfather via **Settings → API keys** een key met alleen `recipes.read`, stel `APP_SECRET_KEY` in op een geldige Fernet-sleutel en vul je UserID en key in via **Configuratie**. De API key wordt versleuteld opgeslagen en oude plaintext-sleutels worden niet meer gebruikt. De gevoelige Brewfather-routes zijn loopback-only en formulieren gebruiken CSRF-controle.
 
 Bij **Configuratie** kun je de Brewfather-mapselectie op **Masters** zetten. De API heeft geen aparte mappenendpoint; de applicatie filtert daarom het `path`-veld van de recepten. Alleen **Masters** en de submappen daarvan worden getoond, geïmporteerd en gecontroleerd. Recepten in **Default** of andere mappen blijven buiten beschouwing, ook als je een recept-ID handmatig invult.
+
+Bij API-import is de Brewfather-categorie `fermentables` leidend voor vergistbaarheid, tenzij `notFermentable` expliciet is gezet. Zo blijven moutnamen zoals Pilsen MD en Melanoin correct, ook bij een specifieke `grainCategory`; een bestaande grondstoffiche die ten onrechte niet-fermenteerbaar is, wordt bij zo'n import gecorrigeerd.
 
 Open daarna **Basislijsten → Recepten selecteren en importeren**. Je selecteert zelf de recepten, bekijkt de ingrediëntdetails en kiest de status van de nieuwe basislijstversies. Een selectie wordt als één transactie geïmporteerd: bij een fout wordt niets gedeeltelijk opgeslagen. Ontbrekende ingrediënthoeveelheden worden als reviewwaarschuwing gemarkeerd in plaats van stilzwijgend genegeerd.
 

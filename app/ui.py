@@ -69,7 +69,7 @@ from app.schemas import (
 )
 from app.seed import seed_demo
 from app.services import BusinessRuleError
-from app.pdf import render_brew_declaration_pdf
+from app.pdf import render_brew_declaration_pdf, render_basislijst_pdf
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -246,9 +246,18 @@ def basislijst_manage_context(db: Session):
                 ],
             }
         )
+    conflict_groups = services.active_basislijst_conflicts(db)
     return {
         "beers": db.query(Beer).order_by(Beer.name).all(),
         "versions": versions,
+        "basislijst_conflicts": [
+            {
+                "beer_id": group[0].beer_id,
+                "beer": db.get(Beer, group[0].beer_id),
+                "versions": group,
+            }
+            for group in conflict_groups
+        ],
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
         "bulk_rows": range(BULK_BASISLIJST_ROWS),
         "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
@@ -758,6 +767,16 @@ def losses_page(request: Request, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/reports/basis-lijsten/pdf", include_in_schema=False)
+def basislijsten_pdf(db: Session = Depends(get_db)):
+    content = render_basislijst_pdf(services.basislijst_report_rows(db))
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="accijnsbasislijsten.pdf"'},
+    )
+
+
 @router.get("/reports/basislijst", include_in_schema=False)
 def basislijst_page(request: Request, version_id: int | None = None, db: Session = Depends(get_db)):
     return templates.TemplateResponse(
@@ -1238,6 +1257,29 @@ def update_basislijst_status_ui(
     return RedirectResponse(url="/basislijsten?section=overview&message=Basislijststatus%20opgeslagen", status_code=303)
 
 
+@router.post(
+    "/ui/basislijsten/{beer_id}/resolve-active",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def resolve_basislijst_conflict_ui(
+    request: Request,
+    beer_id: int,
+    version_id: int = Form(...),
+    csrf_token: str | None = Form(None, alias="_csrf"),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf_token)
+    try:
+        services.resolve_basislijst_conflict(db, beer_id, version_id)
+    except BusinessRuleError as exc:
+        return error_page("basislijsten.html", request, db, exc, basislijst_manage_context)
+    return RedirectResponse(
+        url="/basislijsten?section=overview&message=Actieve%20basislijst%20hersteld",
+        status_code=303,
+    )
+
+
 @router.post("/ui/basislijst-lines", include_in_schema=False)
 def create_basislijst_line_ui(
     basislijst_version_id: int = Form(...),
@@ -1328,6 +1370,7 @@ def _brewfather_api_summary(raw_recipe: dict) -> dict:
                 "quantity_per_hl": item.quantity_per_hl,
                 "unit": item.unit,
                 "post_fermentation": item.post_fermentation,
+                "fermentable": item.fermentable,
             }
             for item in recipe.items
         ]
