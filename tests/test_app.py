@@ -279,13 +279,13 @@ def test_planned_batch_does_not_consume_stock_until_started(db):
         BatchCreate(
             batch_number="PLAN-001",
             beer_id=master["beer_type"].id,
-            basislijst_version_id=master["version"].id,
             fermenter_id=master["fermenter"].id,
             planned_volume_hl=Decimal("1"),
             production_date=date.today() + timedelta(days=7),
         ),
     )
     assert planned.status == "PLANNED"
+    assert planned.basislijst_version_id == master["version"].id
     assert db.query(BrewDeclaration).filter_by(batch_id=planned.id).one().status == "PLANNED"
     assert db.query(FermenterTransfer).count() == 0
     assert db.query(StockMovement).count() == 1

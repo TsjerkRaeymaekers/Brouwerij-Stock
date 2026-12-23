@@ -128,37 +128,3 @@ document.querySelectorAll("[data-drop-zone]").forEach((zone) => {
   });
   input.addEventListener("change", updateLabel);
 });
-
-const beerSelect = document.querySelector("[data-beer-select]");
-const basislijstSelect = document.querySelector("[data-basislijst-select]");
-const basislijstOptions = basislijstSelect
-  ? [...basislijstSelect.options].map((option) => ({
-      value: option.value,
-      label: option.textContent,
-      beerId: option.dataset.beerId,
-    }))
-  : [];
-const updateBasislijstOptions = () => {
-  if (!beerSelect || !basislijstSelect) return;
-  const selectedVersion = basislijstSelect.value;
-  const matchingOptions = basislijstOptions.filter(
-    (option) => !beerSelect.value || option.beerId === beerSelect.value,
-  );
-  basislijstSelect.innerHTML = "";
-  matchingOptions.forEach((option) => {
-    const element = document.createElement("option");
-    element.value = option.value;
-    element.textContent = option.label;
-    basislijstSelect.appendChild(element);
-  });
-  if (!matchingOptions.length) {
-    const emptyOption = document.createElement("option");
-    emptyOption.value = "";
-    emptyOption.textContent = "Geen actieve basislijstversie";
-    basislijstSelect.appendChild(emptyOption);
-  }
-  const selectedOption = matchingOptions.find((option) => option.value === selectedVersion);
-  basislijstSelect.value = (selectedOption || matchingOptions[0])?.value || "";
-};
-beerSelect?.addEventListener("change", updateBasislijstOptions);
-updateBasislijstOptions();

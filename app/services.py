@@ -1531,6 +1531,29 @@ def check_brewfather_recipes(
     return warning_entries
 
 
+def _active_basislijst_for_beer(db: Session, beer_id: int) -> BasislijstVersion:
+    versions = (
+        db.query(BasislijstVersion)
+        .filter(
+            BasislijstVersion.beer_id == beer_id,
+            BasislijstVersion.status.in_(_ACTIVE_BASISLIJST_STATUSES),
+        )
+        .order_by(BasislijstVersion.id)
+        .all()
+    )
+    if not versions:
+        raise BusinessRuleError(
+            "BASISLIJST_NOT_ACTIVE",
+            "Er is geen actieve of goedgekeurde basislijst voor dit bier. Activeer eerst één versie.",
+        )
+    if len(versions) > 1:
+        raise BusinessRuleError(
+            "BASISLIJST_MULTIPLE_ACTIVE",
+            "Er zijn meerdere actieve of goedgekeurde basislijsten voor dit bier. Zorg dat er maar één actief is.",
+        )
+    return versions[0]
+
+
 def _validate_batch(db: Session, payload: BatchCreate, check_number: bool = True):
     planned_hl = dec(payload.planned_volume_hl)
     if planned_hl <= 0:
@@ -1541,11 +1564,13 @@ def _validate_batch(db: Session, payload: BatchCreate, check_number: bool = True
     warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id)
     if warehouse is None or warehouse.status != "ACTIVE":
         raise BusinessRuleError("TAX_WAREHOUSE_INACTIVE", "Commercial production requires an active tax warehouse")
-    version = db.get(BasislijstVersion, payload.basislijst_version_id)
-    if version is None or version.beer_id != payload.beer_id:
-        raise BusinessRuleError("BASISLIJST_MISMATCH", "Basislijst does not match the beer name")
-    if version.status not in {"ACTIVE", "APPROVED"}:
-        raise BusinessRuleError("BASISLIJST_NOT_ACTIVE", "Basislijst version must be active")
+    version = _active_basislijst_for_beer(db, payload.beer_id)
+    if payload.basislijst_version_id is not None and payload.basislijst_version_id != version.id:
+        raise BusinessRuleError(
+            "BASISLIJST_MISMATCH",
+            "Alleen de actieve basislijst van dit bier kan worden gebruikt",
+        )
+    payload.basislijst_version_id = version.id
     if check_number and db.query(Batch).filter_by(batch_number=payload.batch_number).first():
         raise BusinessRuleError("BATCH_NUMBER_EXISTS", "Batch number already exists")
     return fermenter, version

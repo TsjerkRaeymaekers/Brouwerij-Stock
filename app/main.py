@@ -350,10 +350,6 @@ def batch_ui_context(db: Session):
     return {
         "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
         "beers": db.query(Beer).order_by(Beer.name).all(),
-        "versions": db.query(BasislijstVersion)
-        .filter(BasislijstVersion.status.in_(["ACTIVE", "APPROVED"]))
-        .order_by(BasislijstVersion.id)
-        .all(),
         "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
         "fermenter_names": {
             fermenter.id: fermenter.name for fermenter in db.query(Fermenter).all()
@@ -375,7 +371,6 @@ def plan_batch_ui(
     batch_number: str = Form(...),
     beer_id: int | None = Form(None),
     beer_type_id: int | None = Form(None),
-    basislijst_version_id: int = Form(...),
     fermenter_id: int = Form(...),
     planned_volume_hl: Decimal = Form(...),
     production_date: date = Form(...),
@@ -394,7 +389,6 @@ def plan_batch_ui(
             BatchCreate(
                 batch_number=batch_number,
                 beer_id=selected_beer_id,
-                basislijst_version_id=basislijst_version_id,
                 fermenter_id=fermenter_id,
                 planned_volume_hl=planned_volume_hl,
                 production_date=production_date,
@@ -432,7 +426,6 @@ def create_batch_ui(
     batch_number: str = Form(...),
     beer_id: int | None = Form(None),
     beer_type_id: int | None = Form(None),
-    basislijst_version_id: int = Form(...),
     fermenter_id: int = Form(...),
     planned_volume_hl: Decimal = Form(...),
     production_date: date = Form(...),
@@ -451,7 +444,6 @@ def create_batch_ui(
             BatchCreate(
                 batch_number=batch_number,
                 beer_id=selected_beer_id,
-                basislijst_version_id=basislijst_version_id,
                 fermenter_id=fermenter_id,
                 planned_volume_hl=planned_volume_hl,
                 production_date=production_date,

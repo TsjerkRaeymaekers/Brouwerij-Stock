@@ -2,7 +2,7 @@
 {% block title %}Batchplanning · Brouwerij Stock{% endblock %}
 {% block content %}
 <h1>Batchplanning</h1>
-<p>Plan een toekomstige brouwsel met de biernaam en actieve basislijst. Inplannen wijzigt nog geen voorraad en start geen productie.</p>
+<p>Plan een toekomstige brouwsel met de biernaam. De actieve basislijst wordt automatisch gekoppeld; er mag maar één actieve of goedgekeurde versie per bier zijn. Inplannen wijzigt nog geen voorraad en start geen productie.</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <div class="page-actions">
   <a class="button" href="/reports/brouwaangifte">Brouwaangifte en planning</a>
@@ -12,13 +12,8 @@
   <h2>Nieuwe batch inplannen</h2>
   <label>Batchnummer <input name="batch_number" required></label>
   <label>Naam bier
-    <select name="beer_id" required data-beer-select>
+    <select name="beer_id" required>
       {% for beer in beers %}<option value="{{ beer.id }}">{{ beer.name }}</option>{% endfor %}
-    </select>
-  </label>
-  <label>Basislijstversie
-    <select name="basislijst_version_id" required data-basislijst-select>
-      {% for version in versions %}<option value="{{ version.id }}" data-beer-id="{{ version.beer_id }}">{{ version.beer.name if version.beer else version.beer_id }} — {{ version.version_number }} ({{ version.status }})</option>{% endfor %}
     </select>
   </label>
   <label>Gistvat

@@ -171,7 +171,7 @@ class IngredientLotCreate(BaseSchema):
 class BatchCreate(BaseSchema):
     batch_number: str
     beer_id: int = Field(validation_alias=AliasChoices("beer_id", "beer_type_id"))
-    basislijst_version_id: int
+    basislijst_version_id: int | None = None
     fermenter_id: int
     planned_volume_hl: Decimal
     production_date: date

@@ -52,50 +52,79 @@ def test_ui_stylesheet_is_served(client):
     assert "slice(0, 5)" in script.text
     assert "data-add-row" in script.text
     assert "data-drop-zone" in script.text
-    assert "basislijstOptions" in script.text
-    assert 'basislijstSelect.innerHTML = ""' in script.text
 
 
-def test_batch_ui_links_selected_beer_to_its_basislijst(db, client):
+def test_batch_ui_automatically_uses_only_active_basislijst(db, client):
     seed_demo(db)
     chili = Beer(name="Chili IPA")
     db.add(chili)
     db.flush()
-    versions = [
-        BasislijstVersion(
-            beer_id=chili.id,
-            version_number=str(version_number),
-            status="ACTIVE",
-            effective_from=date(2026, 1, 1),
-        )
-        for version_number in (1, 2)
-    ]
-    db.add_all(versions)
+    active = BasislijstVersion(
+        beer_id=chili.id,
+        version_number="1",
+        status="ACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    inactive = BasislijstVersion(
+        beer_id=chili.id,
+        version_number="2",
+        status="INACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    db.add_all([active, inactive])
     db.commit()
     page = client.get("/batches")
     assert page.status_code == 200
-    for version in versions:
-        assert f'value="{version.id}" data-beer-id="{chili.id}"' in page.text
-        assert f"Chili IPA — {version.version_number} (ACTIVE)" in page.text
+    assert 'name="basislijst_version_id"' not in page.text
+    assert "automatisch gekoppeld" in page.text
     fermenter = db.query(Fermenter).first()
     payload = {
-        "batch_number": "UI-CHILI-2",
+        "batch_number": "UI-CHILI-AUTO",
         "beer_id": str(chili.id),
-        "basislijst_version_id": str(versions[1].id),
         "fermenter_id": str(fermenter.id),
         "planned_volume_hl": "10",
         "production_date": "2026-02-01",
     }
     response = client.post("/ui/batches/plan", data=payload, follow_redirects=False)
     assert response.status_code == 303, response.text
-    batch = db.query(Batch).filter_by(batch_number="UI-CHILI-2").one()
+    batch = db.query(Batch).filter_by(batch_number="UI-CHILI-AUTO").one()
     assert batch.beer_id == chili.id
-    assert batch.basislijst_version_id == versions[1].id
-    other_version = db.query(BasislijstVersion).filter(BasislijstVersion.beer_id != chili.id).first()
-    payload.update({"batch_number": "UI-MISMATCH", "basislijst_version_id": str(other_version.id)})
+    assert batch.basislijst_version_id == active.id
+    assert batch.basislijst_version_id != inactive.id
+    second_active = BasislijstVersion(
+        beer_id=chili.id,
+        version_number="3",
+        status="ACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    db.add(second_active)
+    db.commit()
+    payload["batch_number"] = "UI-MULTIPLE-ACTIVE"
     response = client.post("/ui/batches/plan", data=payload, follow_redirects=False)
     assert response.status_code == 409
-    assert db.query(Batch).filter_by(batch_number="UI-MISMATCH").first() is None
+    assert "meerdere actieve of goedgekeurde basislijsten" in response.text
+    assert db.query(Batch).filter_by(batch_number="UI-MULTIPLE-ACTIVE").first() is None
+
+
+def test_batch_ui_requires_an_active_basislijst(db, client):
+    seed_demo(db)
+    beer = Beer(name="Zonder Basislijst")
+    db.add(beer)
+    db.commit()
+    response = client.post(
+        "/ui/batches/plan",
+        data={
+            "batch_number": "UI-NO-ACTIVE",
+            "beer_id": str(beer.id),
+            "fermenter_id": str(db.query(Fermenter).first().id),
+            "planned_volume_hl": "1",
+            "production_date": "2026-02-01",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 409
+    assert "geen actieve of goedgekeurde basislijst" in response.text
+    assert db.query(Batch).filter_by(batch_number="UI-NO-ACTIVE").first() is None
 
 
 def test_ui_ingredient_and_lot_forms(db, client):
