@@ -1,5 +1,6 @@
 import base64
 import csv
+import hashlib
 import io
 import json
 import os
@@ -7,7 +8,9 @@ import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
+from urllib.parse import quote
 
+import httpx
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -130,6 +133,61 @@ def set_overfill_percent(db: Session, value: Decimal, updated_by: str | None = N
     )
     db.commit()
     return value
+
+
+_BREWFATHER_USER_SETTING = "brewfather.user_id"
+_BREWFATHER_KEY_SETTING = "brewfather.api_key"
+
+
+def brewfather_connection_info(db: Session) -> dict:
+    user = db.query(AppSetting).filter_by(key=_BREWFATHER_USER_SETTING).first()
+    api_key = db.query(AppSetting).filter_by(key=_BREWFATHER_KEY_SETTING).first()
+    return {
+        "brewfather_configured": bool(user and user.value and api_key and api_key.value),
+        "brewfather_user_id": user.value if user else "",
+    }
+
+
+def get_brewfather_credentials(db: Session) -> tuple[str, str] | None:
+    user = db.query(AppSetting).filter_by(key=_BREWFATHER_USER_SETTING).first()
+    api_key = db.query(AppSetting).filter_by(key=_BREWFATHER_KEY_SETTING).first()
+    if not user or not user.value or not api_key or not api_key.value:
+        return None
+    return user.value, api_key.value
+
+
+def save_brewfather_credentials(
+    db: Session,
+    user_id: str,
+    api_key: str | None = None,
+) -> None:
+    user_id = (user_id or "").strip()
+    api_key = (api_key or "").strip()
+    existing_user = db.query(AppSetting).filter_by(key=_BREWFATHER_USER_SETTING).first()
+    existing_key = db.query(AppSetting).filter_by(key=_BREWFATHER_KEY_SETTING).first()
+    if not user_id:
+        raise BusinessRuleError("BREWFATHER_USER_REQUIRED", "Brewfather UserID is verplicht")
+    if not api_key and (existing_key is None or not existing_key.value):
+        raise BusinessRuleError("BREWFATHER_API_KEY_REQUIRED", "Brewfather API key is verplicht")
+    if len(user_id) > 200 or (api_key and len(api_key) > 200):
+        raise BusinessRuleError("BREWFATHER_CREDENTIALS_INVALID", "Brewfather-inloggegevens zijn te lang")
+    if existing_user is None:
+        existing_user = AppSetting(key=_BREWFATHER_USER_SETTING, value=user_id, data_type="string")
+        db.add(existing_user)
+    else:
+        existing_user.value = user_id
+        existing_user.data_type = "string"
+    if api_key:
+        if existing_key is None:
+            existing_key = AppSetting(key=_BREWFATHER_KEY_SETTING, value=api_key, data_type="secret")
+            db.add(existing_key)
+        else:
+            existing_key.value = api_key
+            existing_key.data_type = "secret"
+    existing_user.updated_at = utc_now()
+    if existing_key is not None:
+        existing_key.updated_at = utc_now()
+    db.commit()
 
 
 def lot_balance(db: Session, lot_id: int) -> Decimal:
@@ -812,6 +870,265 @@ def extract_brewfather_recipe(document: IncomingDocument) -> BrewfatherRecipe:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Brewfather extractie heeft een ongeldig formaat") from exc
 
 
+_BREWFATHER_API_ROOT = "https://api.brewfather.app/v2"
+_BREWFATHER_VOLATILE_FIELDS = {
+    "createdAt",
+    "updatedAt",
+    "data",
+    "img_url",
+    "_rev",
+    "_timestamp",
+    "_created",
+    "_timestamp_ms",
+    "_data_rev",
+    "_app_metadata",
+}
+
+
+def _brewfather_get(db: Session, path: str, params: dict | None = None):
+    credentials = get_brewfather_credentials(db)
+    if credentials is None:
+        raise BusinessRuleError(
+            "BREWFATHER_NOT_CONFIGURED",
+            "Configureer je Brewfather UserID en API key via Configuratie",
+        )
+    user_id, api_key = credentials
+    token = base64.b64encode(f"{user_id}:{api_key}".encode("utf-8")).decode("ascii")
+    try:
+        with httpx.Client(timeout=30) as client:
+            response = client.get(
+                f"{_BREWFATHER_API_ROOT}{path}",
+                headers={"Authorization": f"Basic {token}"},
+                params=params,
+            )
+            response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        if status_code in {401, 403}:
+            raise BusinessRuleError(
+                "BREWFATHER_AUTH_FAILED",
+                "Brewfather weigert de inloggegevens of de scope recipes.read ontbreekt",
+            ) from exc
+        if status_code == 429:
+            raise BusinessRuleError(
+                "BREWFATHER_RATE_LIMIT",
+                "Brewfather limiet bereikt; probeer het later opnieuw",
+            ) from exc
+        raise BusinessRuleError(
+            "BREWFATHER_REQUEST_FAILED",
+            f"Brewfather API gaf HTTP {status_code}",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise BusinessRuleError(
+            "BREWFATHER_REQUEST_FAILED",
+            "Brewfather API is niet bereikbaar",
+        ) from exc
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise BusinessRuleError(
+            "BREWFATHER_RESPONSE_INVALID",
+            "Brewfather API gaf geen geldige JSON",
+        ) from exc
+
+
+def list_brewfather_recipes(db: Session) -> list[dict]:
+    recipes = []
+    start_after = None
+    while True:
+        params = {"complete": "true", "limit": 50}
+        if start_after:
+            params["start_after"] = start_after
+        payload = _brewfather_get(db, "/recipes", params=params)
+        if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
+            raise BusinessRuleError(
+                "BREWFATHER_RESPONSE_INVALID",
+                "Brewfather API gaf een ongeldige receptenlijst",
+            )
+        recipes.extend(payload)
+        if len(payload) < 50:
+            return recipes
+        start_after = _api_text(payload[-1].get("_id"))
+        if not start_after:
+            raise BusinessRuleError(
+                "BREWFATHER_RESPONSE_INVALID",
+                "Brewfather API gaf geen paginering-ID",
+            )
+
+
+def get_brewfather_recipe(db: Session, recipe_id: str) -> dict:
+    payload = _brewfather_get(db, f"/recipes/{quote(recipe_id, safe='')}")
+    if not isinstance(payload, dict):
+        raise BusinessRuleError(
+            "BREWFATHER_RESPONSE_INVALID",
+            "Brewfather API gaf een ongeldig recept",
+        )
+    return payload
+
+
+def _api_text(value) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _positive_decimal(value, label: str) -> Decimal:
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise BusinessRuleError(
+            "BREWFATHER_RECIPE_INVALID",
+            f"Ongeldige numerieke waarde voor {label}",
+        ) from exc
+    if not number.is_finite() or number <= 0:
+        raise BusinessRuleError(
+            "BREWFATHER_RECIPE_INVALID",
+            f"{label} moet een positief getal zijn",
+        )
+    return number
+
+
+def brewfather_content_hash(raw_recipe: dict) -> str:
+    content = {
+        key: value
+        for key, value in raw_recipe.items()
+        if key not in _BREWFATHER_VOLATILE_FIELDS and not key.startswith("_")
+    }
+    serialized = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _plato_from_gravity(gravity: Decimal) -> Decimal:
+    plato = (
+        Decimal("-616.868")
+        + Decimal("1111.14") * gravity
+        - Decimal("630.272") * gravity * gravity
+        + Decimal("135.997") * gravity * gravity * gravity
+    )
+    return plato.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def brewfather_recipe_from_api(raw_recipe: dict) -> BrewfatherRecipe:
+    if not isinstance(raw_recipe, dict):
+        raise BusinessRuleError("BREWFATHER_RECIPE_INVALID", "Brewfather gaf een ongeldig recept")
+    recipe_id = _api_text(raw_recipe.get("_id"))
+    beer_name = _api_text(raw_recipe.get("name"))
+    if not recipe_id or not beer_name:
+        raise BusinessRuleError(
+            "BREWFATHER_RECIPE_INVALID",
+            "Brewfather-recept mist een ID of naam",
+        )
+    batch_size = _positive_decimal(raw_recipe.get("batchSize"), "batchSize")
+    items = []
+    collections = (
+        ("fermentables", "kg", "FERMENTABLE"),
+        ("hops", "g", "HOP"),
+        ("miscs", None, "MISC"),
+        ("yeasts", None, "YEAST"),
+    )
+    for collection, default_unit, default_category in collections:
+        entries = raw_recipe.get(collection) or []
+        if not isinstance(entries, list):
+            raise BusinessRuleError(
+                "BREWFATHER_RECIPE_INVALID",
+                f"Brewfather-veld {collection} is geen lijst",
+            )
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise BusinessRuleError(
+                    "BREWFATHER_RECIPE_INVALID",
+                    f"Ongeldig ingrediëntobject in {collection}",
+                )
+            ingredient = _api_text(entry.get("name"))
+            if not ingredient or entry.get("amount") is None:
+                raise BusinessRuleError(
+                    "BREWFATHER_RECIPE_INVALID",
+                    f"Ingrediënt in {collection} mist een naam of hoeveelheid",
+                )
+            amount = _positive_decimal(entry.get("amount"), ingredient)
+            unit = _api_text(entry.get("unit")) or default_unit
+            if not unit:
+                raise BusinessRuleError(
+                    "BREWFATHER_RECIPE_INVALID",
+                    f"Ingrediënt {ingredient} mist een eenheid",
+                )
+            quantity = (amount * Decimal("100") / batch_size).quantize(
+                Decimal("0.000001"), rounding=ROUND_HALF_UP
+            )
+            if quantity <= 0:
+                raise BusinessRuleError(
+                    "BREWFATHER_RECIPE_INVALID",
+                    f"Hoeveelheid per hl voor {ingredient} is te klein",
+                )
+            category = _api_text(entry.get("grainCategory") or entry.get("type")) or default_category
+            if collection == "fermentables":
+                fermentable = not bool(entry.get("notFermentable")) and fermentable_for_category(
+                    category, ingredient
+                )
+            elif collection == "miscs":
+                fermentable = fermentable_for_category(category, ingredient)
+            else:
+                fermentable = False
+            use = (_api_text(entry.get("use")) or "").casefold()
+            post_fermentation = use in {
+                "secondary",
+                "bottling",
+                "package",
+                "post fermentation",
+                "dry hop",
+                "dry-hopping",
+            } or ("dry" in use and "hop" in use)
+            items.append(
+                {
+                    "ingredient": ingredient,
+                    "quantity_per_hl": quantity,
+                    "unit": unit,
+                    "post_fermentation": post_fermentation,
+                    "category": category,
+                    "fermentable": fermentable,
+                }
+            )
+    if not items:
+        raise BusinessRuleError(
+            "EMPTY_BASISLIJST",
+            "Het Brewfather-recept bevat geen importeerbare grondstoffen",
+        )
+    plato = None
+    if raw_recipe.get("plato") is not None:
+        plato = _positive_decimal(raw_recipe.get("plato"), "plato")
+    elif raw_recipe.get("og") is not None:
+        plato = _plato_from_gravity(_positive_decimal(raw_recipe.get("og"), "og"))
+    brewing_yield = None
+    if raw_recipe.get("efficiency") is not None:
+        brewing_yield = _positive_decimal(raw_recipe.get("efficiency"), "efficiency")
+    elif raw_recipe.get("mashEfficiency") is not None:
+        brewing_yield = _positive_decimal(raw_recipe.get("mashEfficiency"), "mashEfficiency")
+    source_version_id = _api_text(raw_recipe.get("_versionId"))
+    source_version_number = _api_text(raw_recipe.get("_versionNumber"))
+    source_revision = _api_text(raw_recipe.get("_rev"))
+    version_number = source_version_number or source_version_id or source_revision or f"BF-{recipe_id}"
+    try:
+        return BrewfatherRecipe(
+            beer_name=beer_name,
+            plato=plato,
+            brewing_yield=brewing_yield,
+            source_volume_l=batch_size,
+            version_number=version_number[:50],
+            items=items,
+            source_recipe_id=recipe_id,
+            source_version_id=source_version_id,
+            source_version_number=source_version_number,
+            source_revision=source_revision,
+            source_hash=brewfather_content_hash(raw_recipe),
+        )
+    except (ValueError, TypeError) as exc:
+        raise BusinessRuleError(
+            "BREWFATHER_RECIPE_INVALID",
+            "Brewfather-recept bevat ongeldige gegevens",
+        ) from exc
+
+
 def create_tax_warehouse_with_customs_office(
     db: Session,
     warehouse_payload: TaxWarehouseCreate,
@@ -954,13 +1271,20 @@ def import_brewfather_recipe(
             version_number=version_number,
         ).first()
         if duplicate:
-            version_number = f"{version_number}-{document.id}"
+            version_number = f"{version_number}-{document.id}"[:50]
+        source_prefix = "BREWFATHER_API" if document.document_type == "BREWFATHER_API" else "BREWFATHER"
         version = BasislijstVersion(
             beer_id=beer.id,
             version_number=version_number,
             status=status,
             effective_from=date.today(),
-            document_reference=f"BREWFATHER:{document.id}",
+            document_reference=f"{source_prefix}:{document.id}",
+            brewfather_recipe_id=payload.source_recipe_id,
+            brewfather_version_id=payload.source_version_id,
+            brewfather_version_number=payload.source_version_number,
+            brewfather_revision=payload.source_revision,
+            brewfather_content_hash=payload.source_hash,
+            brewfather_checked_at=utc_now() if payload.source_recipe_id else None,
         )
         db.add(version)
         db.flush()
@@ -978,10 +1302,14 @@ def import_brewfather_recipe(
             if ingredient is None:
                 ingredient = Ingredient(
                     name=item.ingredient,
-                    category="RAW_MATERIAL",
+                    category=item.category,
                     unit=item.unit,
                     min_stock=0,
-                    fermentable=fermentable_for_category("RAW_MATERIAL", item.ingredient),
+                    fermentable=(
+                        item.fermentable
+                        if item.fermentable is not None
+                        else fermentable_for_category(item.category, item.ingredient)
+                    ),
                 )
                 db.add(ingredient)
                 db.flush()
@@ -1010,6 +1338,157 @@ def import_brewfather_recipe(
         raise BusinessRuleError("BREWFATHER_IMPORT_FAILED", "Het Brewfather-recept kon niet worden geïmporteerd") from exc
     db.refresh(version)
     return version
+
+
+def _brewfather_version_identity(raw_recipe: dict) -> str | None:
+    return (
+        _api_text(raw_recipe.get("_versionNumber"))
+        or _api_text(raw_recipe.get("_versionId"))
+        or _api_text(raw_recipe.get("_rev"))
+    )
+
+
+def _brewfather_version_changed(version: BasislijstVersion, current: dict) -> bool:
+    for attribute, key in (
+        ("brewfather_version_number", "_versionNumber"),
+        ("brewfather_version_id", "_versionId"),
+    ):
+        imported_value = getattr(version, attribute)
+        current_value = _api_text(current.get(key))
+        if imported_value and current_value and imported_value != current_value:
+            return True
+    current_has_version = any(
+        _api_text(current.get(key)) for key in ("_versionNumber", "_versionId")
+    )
+    if not (version.brewfather_version_number or version.brewfather_version_id or current_has_version):
+        imported_revision = version.brewfather_revision
+        current_revision = _api_text(current.get("_rev"))
+        return bool(imported_revision and current_revision and imported_revision != current_revision)
+    return False
+
+
+def _api_basislijst_items(db: Session, recipe: BrewfatherRecipe) -> list[tuple]:
+    items = []
+    for item in recipe.items:
+        candidates = canonical_ingredient_candidates(db, item.ingredient)
+        ingredient_key = (
+            ("id", candidates[0].id)
+            if len(candidates) == 1
+            else ("name", normalize_alias(item.ingredient))
+        )
+        items.append(
+            (
+                ingredient_key,
+                dec(item.quantity_per_hl).quantize(Decimal("0.000001")),
+                item.unit.casefold(),
+                item.post_fermentation,
+            )
+        )
+    return sorted(items, key=repr)
+
+
+def _local_basislijst_items(version: BasislijstVersion) -> list[tuple]:
+    items = [
+        (
+            ("id", line.ingredient_id),
+            dec(line.quantity_per_hl).quantize(Decimal("0.000001")),
+            line.unit.casefold(),
+            bool(line.post_fermentation),
+        )
+        for line in version.lines
+    ]
+    return sorted(items, key=repr)
+
+
+def _basislijst_differs_from_api(db: Session, version: BasislijstVersion, current: dict) -> bool:
+    try:
+        api_recipe = brewfather_recipe_from_api(current)
+    except BusinessRuleError:
+        return True
+    beer = db.get(Beer, version.beer_id)
+    if beer is None:
+        return True
+    if api_recipe.plato is not None and dec(beer.plato) != dec(api_recipe.plato):
+        return True
+    if api_recipe.brewing_yield is not None and dec(beer.brewing_yield) != dec(api_recipe.brewing_yield):
+        return True
+    return _api_basislijst_items(db, api_recipe) != _local_basislijst_items(version)
+
+
+def check_brewfather_recipes(db: Session) -> list[dict]:
+    linked_versions = (
+        db.query(BasislijstVersion)
+        .filter(BasislijstVersion.brewfather_recipe_id.is_not(None))
+        .order_by(BasislijstVersion.id)
+        .all()
+    )
+    if not linked_versions:
+        return []
+    current_recipes = list_brewfather_recipes(db)
+    current_by_id = {
+        _api_text(recipe.get("_id")): recipe
+        for recipe in current_recipes
+        if _api_text(recipe.get("_id"))
+    }
+    checked_at = utc_now()
+    warning_entries = []
+    for version in linked_versions:
+        current = current_by_id.get(version.brewfather_recipe_id)
+        messages = []
+        beer = db.get(Beer, version.beer_id)
+        beer_name = beer.name if beer else str(version.beer_id)
+        if current is None:
+            messages.append(
+                {
+                    "type": "RECIPE_MISSING",
+                    "message": f"Brewfather-recept {version.brewfather_recipe_id} is niet meer teruggevonden.",
+                }
+            )
+        else:
+            imported_identity = (
+                version.brewfather_version_number
+                or version.brewfather_version_id
+                or version.brewfather_revision
+            )
+            current_identity = _brewfather_version_identity(current)
+            if _brewfather_version_changed(version, current):
+                messages.append(
+                    {
+                        "type": "NEW_VERSION",
+                        "message": (
+                            f"Nieuwe Brewfather-versie {current_identity} voor {beer_name}; "
+                            f"geïmporteerd als {imported_identity}."
+                        ),
+                    }
+                )
+            current_hash = brewfather_content_hash(current)
+            content_differs = bool(
+                version.brewfather_content_hash
+                and current_hash != version.brewfather_content_hash
+            )
+            if content_differs or _basislijst_differs_from_api(db, version, current):
+                messages.append(
+                    {
+                        "type": "DIFFERS",
+                        "message": (
+                            f"Brewfather-recept {beer_name} wijkt af van basislijst "
+                            f"{version.version_number}; controleer de receptgegevens."
+                        ),
+                    }
+                )
+        version.brewfather_warning = messages or None
+        version.brewfather_checked_at = checked_at
+        for message in messages:
+            warning_entries.append(
+                {
+                    "version_id": version.id,
+                    "beer_name": beer_name,
+                    "basislijst_version": version.version_number,
+                    **message,
+                }
+            )
+    db.commit()
+    return warning_entries
 
 
 def _validate_batch(db: Session, payload: BatchCreate, check_number: bool = True):

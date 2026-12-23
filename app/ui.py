@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from datetime import date
@@ -190,13 +191,17 @@ def basislijst_manage_context(db: Session):
         "bulk_rows": range(BULK_BASISLIJST_ROWS),
         "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
         "version_rows": version_rows,
+        **services.brewfather_connection_info(db),
+        "brewfather_warning_count": sum(
+            len(version.brewfather_warning or []) for version in versions
+        ),
     }
 
 
 def incoming_context(db: Session):
     return {
         "documents": db.query(IncomingDocument)
-        .filter(IncomingDocument.document_type != "BREWFATHER_PDF")
+        .filter(IncomingDocument.document_type.not_in(["BREWFATHER_PDF", "BREWFATHER_API"]))
         .order_by(IncomingDocument.id.desc())
         .all(),
         "suppliers": db.query(Supplier).order_by(Supplier.name).all(),
@@ -294,6 +299,7 @@ def configuration_context(db: Session):
         "packaging_rules": db.query(PackagingRule).order_by(PackagingRule.id.desc()).all(),
         "rates": db.query(ExciseRateVersion).order_by(ExciseRateVersion.id.desc()).all(),
         "categories": db.query(PlatoCategory).order_by(PlatoCategory.min_plato).all(),
+        **services.brewfather_connection_info(db),
     }
 
 
@@ -767,9 +773,32 @@ def create_shipment_ui(
 
 
 @router.get("/configuration", include_in_schema=False)
-def configuration_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
+def configuration_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    error: str | None = None,
+    message: str | None = None,
+):
     return templates.TemplateResponse(
-        "configuration.html", {"request": request, **configuration_context(db), "error": error}
+        "configuration.html",
+        {"request": request, **configuration_context(db), "error": error, "message": message},
+    )
+
+
+@router.post("/ui/brewfather-api/credentials", include_in_schema=False)
+def save_brewfather_credentials_ui(
+    request: Request,
+    user_id: str = Form(...),
+    api_key: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        services.save_brewfather_credentials(db, user_id, api_key)
+    except BusinessRuleError as exc:
+        return error_page("configuration.html", request, db, exc, configuration_context)
+    return RedirectResponse(
+        url="/configuration?message=Brewfather%20API%20is%20opgeslagen",
+        status_code=303,
     )
 
 
@@ -1170,6 +1199,126 @@ async def create_basislijst_lines_bulk_ui(
     return RedirectResponse(url="/basislijsten", status_code=303)
 
 
+def _brewfather_api_summary(raw_recipe: dict) -> dict:
+    style = raw_recipe.get("style") or {}
+    if not isinstance(style, dict):
+        style = {}
+    return {
+        "id": raw_recipe.get("_id"),
+        "name": raw_recipe.get("name") or "Naamloos recept",
+        "style": style.get("name") or "—",
+        "version": (
+            raw_recipe.get("_versionNumber")
+            or raw_recipe.get("_versionId")
+            or raw_recipe.get("_rev")
+            or "—"
+        ),
+        "og": raw_recipe.get("og"),
+    }
+
+
+@router.get("/basislijsten/brewfather-api", include_in_schema=False)
+def brewfather_api_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    message: str | None = None,
+    error: str | None = None,
+):
+    connection = services.brewfather_connection_info(db)
+    recipes = []
+    if connection["brewfather_configured"]:
+        try:
+            recipes = [
+                _brewfather_api_summary(raw_recipe)
+                for raw_recipe in services.list_brewfather_recipes(db)
+                if raw_recipe.get("_id")
+            ]
+        except BusinessRuleError as exc:
+            error = f"{exc.code}: {exc.message}"
+    return templates.TemplateResponse(
+        "brewfather_api.html",
+        {
+            "request": request,
+            **connection,
+            "recipes": recipes,
+            "message": message,
+            "error": error,
+        },
+    )
+
+
+@router.post("/ui/brewfather-api/import", include_in_schema=False)
+async def import_brewfather_api_recipes(
+    request: Request,
+    status: str = Form("DRAFT"),
+    db: Session = Depends(get_db),
+):
+    form = await request.form()
+    recipe_ids = list(
+        dict.fromkeys(
+            str(value).strip()
+            for value in form.getlist("recipe_ids")
+            if str(value).strip()
+        )
+    )
+    if not recipe_ids:
+        return RedirectResponse(
+            url="/basislijsten/brewfather-api?error=Selecteer%20minstens%20%C3%A9%C3%A9n%20recept",
+            status_code=303,
+        )
+    imported = []
+    errors = []
+    for recipe_id in recipe_ids:
+        document = None
+        try:
+            raw_recipe = services.get_brewfather_recipe(db, recipe_id)
+            recipe = services.brewfather_recipe_from_api(raw_recipe)
+            document = IncomingDocument(
+                document_type="BREWFATHER_API",
+                file_name=f"{recipe.beer_name}.json",
+                content_type="application/json",
+                file_data=json.dumps(raw_recipe, ensure_ascii=False, default=str).encode("utf-8"),
+                status="REVIEW",
+                extracted_data={"recipe": recipe.model_dump(mode="json")},
+            )
+            db.add(document)
+            db.commit()
+            db.refresh(document)
+            version = services.import_brewfather_recipe(db, document, recipe, status=status)
+            imported.append(version.beer.name if version.beer else recipe.beer_name)
+        except BusinessRuleError as exc:
+            db.rollback()
+            if document is not None:
+                document.status = "ERROR"
+                document.error_message = f"{exc.code}: {exc.message}"
+                db.add(document)
+                db.commit()
+            errors.append(f"{recipe_id}: {exc.message}")
+    if errors:
+        url = f"/basislijsten/brewfather-api?error={quote('; '.join(errors))}"
+        if imported:
+            url += f"&message={quote(f'{len(imported)} recept(en) geïmporteerd')}"
+        return RedirectResponse(url=url, status_code=303)
+    message = f"{len(imported)} Brewfather-recept(en) geïmporteerd: {', '.join(imported)}"
+    return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
+
+
+@router.post("/ui/brewfather-api/check", include_in_schema=False)
+def check_brewfather_api_recipes(db: Session = Depends(get_db)):
+    try:
+        warnings = services.check_brewfather_recipes(db)
+    except BusinessRuleError as exc:
+        return RedirectResponse(
+            url=f"/basislijsten?error={quote(f'{exc.code}: {exc.message}')}",
+            status_code=303,
+        )
+    if warnings:
+        message = f"{len(warnings)} Brewfather-waarschuwing(en) gevonden"
+    else:
+        message = "Geen nieuwe versies of afwijkingen gevonden"
+    return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
+
+
 def brewfather_recipe_from_document(document: IncomingDocument) -> BrewfatherRecipe | None:
     data = (document.extracted_data or {}).get("recipe")
     if not data:
@@ -1406,6 +1555,8 @@ def incoming_document_page(
         return Response("Document not found", status_code=404)
     if document.document_type == "BREWFATHER_PDF":
         return RedirectResponse(url=f"/basislijsten/brewfather/{document.id}", status_code=303)
+    if document.document_type == "BREWFATHER_API":
+        return RedirectResponse(url="/basislijsten", status_code=303)
     items = (document.extracted_data or {}).get("items", [])
     return templates.TemplateResponse(
         "incoming_detail.html",

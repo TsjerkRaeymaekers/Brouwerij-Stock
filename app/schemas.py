@@ -75,6 +75,8 @@ class BrewfatherRecipeItem(BaseSchema):
     quantity_per_hl: Decimal
     unit: str
     post_fermentation: bool = False
+    category: str = "RAW_MATERIAL"
+    fermentable: bool | None = None
 
 
 class BrewfatherRecipe(BaseSchema):
@@ -84,6 +86,11 @@ class BrewfatherRecipe(BaseSchema):
     source_volume_l: Decimal | None = None
     version_number: str | None = None
     items: list[BrewfatherRecipeItem]
+    source_recipe_id: str | None = None
+    source_version_id: str | None = None
+    source_version_number: str | None = None
+    source_revision: str | None = None
+    source_hash: str | None = None
 
 
 class BeerCreate(BaseSchema):

@@ -17,6 +17,19 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
 <section>
+  <h2>Brewfather API</h2>
+  {% if brewfather_configured %}
+  <p><a class="button" href="/basislijsten/brewfather-api">Recepten selecteren en importeren</a></p>
+  <form method="post" action="/ui/brewfather-api/check">
+    <button type="submit">Controleer nieuwe versies en afwijkingen</button>
+  </form>
+  <p class="muted">De controle vergelijkt de huidige Brewfather API-versie en receptinhoud met je geïmporteerde basislijsten. Er wordt niets automatisch overschreven.</p>
+  {% if brewfather_warning_count %}<p class="error">{{ brewfather_warning_count }} Brewfather-waarschuwing(en); controleer de gemarkeerde basislijsten hieronder.</p>{% endif %}
+  {% else %}
+  <p>Brewfather API is nog niet geconfigureerd. <a href="/configuration">Open Configuratie</a> om je UserID en API key in te stellen.</p>
+  {% endif %}
+</section>
+<section>
   <h2>Importeer een Brewfather PDF</h2>
   <p>Exporteer je recept als PDF uit Brewfather en sleep het hieronder naar de pagina.</p>
   {% if not ai_configured %}<p class="message">Voor AI-extractie moet <code>MISTRAL_API_KEY</code> als environmentvariabele zijn ingesteld.</p>{% endif %}
@@ -91,6 +104,13 @@
 {% for row in version_rows %}
 <section>
   <h3>{{ row.beer.name }} — versie {{ row.version.version_number }} ({{ row.version.status }})</h3>
+  {% if row.version.brewfather_warning %}
+  <div class="error">
+    <strong>Brewfather-waarschuwing:</strong>
+    <ul>{% for warning in row.version.brewfather_warning %}<li>{{ warning.message }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  {% if row.version.brewfather_checked_at %}<p class="muted">Laatste Brewfather-controle: {{ row.version.brewfather_checked_at }}</p>{% endif %}
   <p>Van kracht vanaf {{ row.version.effective_from }}{% if row.version.effective_to %} tot {{ row.version.effective_to }}{% endif %}{% if row.version.document_reference %} · {{ row.version.document_reference }}{% endif %} · <a href="/reports/basislijst?version_id={{ row.version.id }}">Rapport</a></p>
   <table>
     <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th><th>Accijns</th></tr></thead>

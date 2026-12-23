@@ -213,6 +213,13 @@ class BasislijstVersion(Base):
     effective_to = Column(Date)
     submitted_at = Column(DateTime(timezone=True))
     document_reference = Column(String(200))
+    brewfather_recipe_id = Column(String(100))
+    brewfather_version_id = Column(String(100))
+    brewfather_version_number = Column(String(100))
+    brewfather_revision = Column(String(100))
+    brewfather_content_hash = Column(String(64))
+    brewfather_warning = Column(JSON)
+    brewfather_checked_at = Column(DateTime(timezone=True))
     beer = relationship("Beer", back_populates="basislijst_versions")
     lines = relationship("BasislijstLine", back_populates="version", cascade="all, delete-orphan")
 

@@ -32,10 +32,16 @@ De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindp
 - `/batches`: toekomstige batches inplannen met biernaam en actieve basislijst. Inplannen maakt geen voorraadbewegingen of gistvatvullingen; via **Start productie** worden die pas aangemaakt.
 - `/reports/brouwaangifte`: overzicht van alle toekomstige planning en download van een brouwaangifte-PDF per biernaam. De PDF bevat brouwerij-, entrepot- en douanekantorgegevens, basislijst en geplande batches.
 - `/reports/verliezen`: overzicht van WIP-verliezen en autoriteitsmeldingen.
-- `/configuration`: eenmalig brouwerij-, belastingentrepot- en douanekantorgegevens instellen, naast tarieven en verpakkingsregels.
+- `/configuration`: eenmalig brouwerij-, belastingentrepot- en douanekantorgegevens instellen, naast tarieven en verpakkingsregels. Hier kun je ook je Brewfather UserID en API key met scope `recipes.read` opslaan; de key wordt niet in de pagina getoond.
 - `/reports/all`: geconsolideerde, printbare accijnsrapporten voor brouwersgegevens, basislijsten, brouwaangifte, voorraadfiches, werkregister, verliezen en AC4.
 
 CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantity`. Optionele kolommen zijn `category`, `expiry_date`, `supplier`, `delivery_note` en `received_at`; een voorbeeld is beschikbaar via `/incoming/template.csv`.
+
+## Brewfather API
+
+Maak in Brewfather via **Settings → API keys** een key met alleen `recipes.read` en vul je UserID en key in via **Configuratie**. Open daarna **Basislijsten → Recepten selecteren en importeren**. Je selecteert zelf de recepten en de status van de nieuwe basislijstversies; er wordt niets automatisch geïmporteerd.
+
+Via **Controleer nieuwe versies en afwijkingen** worden de huidige Brewfather API-versie en receptinhoud vergeleken met geïmporteerde basislijsten. Waarschuwingen verschijnen bij een andere versie, gewijzigde inhoud of een niet meer teruggevonden recept. Dit is een handmatige controle van de beschikbare API-gegevens, geen achtergrond-synchronisatie; Brewfather stelt niet noodzakelijk alle historische versies via de API beschikbaar.
 
 ## Tests
 
