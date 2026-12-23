@@ -8,7 +8,7 @@
   <a class="button" href="/reports/brouwaangifte">Brouwaangifte en planning</a>
   <a href="/basislijsten?section=overview">Basislijsten beheren</a>
 </div>
-<form method="post" action="/ui/batches/plan">
+<form method="post" action="/ui/batches/plan" data-batch-form>
   <h2>Nieuwe batch inplannen</h2>
   <label>Batchnummer <input name="batch_number" required></label>
   <label>Naam bier
@@ -23,6 +23,7 @@
   </label>
   <label>Gepland volume (hl) <input name="planned_volume_hl" type="number" min="0.001" step="0.001" required></label>
   <label>Geplande productiedatum <input name="production_date" type="date" required></label>
+  <p class="muted">Wort wordt standaard 1 uur na de start ingevuld; het einde 8 uur na de start. Je kunt beide tijden zelf aanpassen.</p>
   <label>Begin van de werken in de roerkuip (datum en uur) <input name="mash_start_at" type="datetime-local"></label>
   <label>Bijeenbrengen van het wort (datum en uur) <input name="wort_at" type="datetime-local"></label>
   <label>Einde van het brouwsel (datum en uur) <input name="production_end_at" type="datetime-local"></label>

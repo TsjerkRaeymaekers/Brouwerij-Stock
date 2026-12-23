@@ -424,3 +424,38 @@ def test_beer_plato_can_be_updated_and_used_in_declaration(db, client):
     page = client.get("/reports/brouwaangifte", params={"beer_id": master["beer_type"].id})
     assert page.status_code == 200
     assert "12.5" in page.text
+
+
+def test_batch_times_default_and_keep_manual_values(db):
+    master = seed_master_data(db)
+    start = datetime(2026, 2, 1, 8, 0)
+    planned, _ = services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="TIME-AUTO",
+            beer_id=master["beer_type"].id,
+            fermenter_id=master["fermenter"].id,
+            planned_volume_hl=Decimal("0.1"),
+            production_date=start.date(),
+            mash_start_at=start,
+        ),
+    )
+    assert planned.wort_at == start + timedelta(hours=1)
+    assert planned.production_end_at == start + timedelta(hours=8)
+    manual_wort = start + timedelta(hours=2)
+    manual_end = start + timedelta(hours=10)
+    manual, _ = services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="TIME-MANUAL",
+            beer_id=master["beer_type"].id,
+            fermenter_id=master["fermenter"].id,
+            planned_volume_hl=Decimal("0.1"),
+            production_date=start.date(),
+            mash_start_at=start,
+            wort_at=manual_wort,
+            production_end_at=manual_end,
+        ),
+    )
+    assert manual.wort_at == manual_wort
+    assert manual.production_end_at == manual_end

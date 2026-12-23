@@ -165,6 +165,10 @@ def test_workflow_sidebar_and_basislijst_sections(db, client):
     assert 'id="sidebar"' in dashboard.text
     assert "data-sidebar-toggle" in dashboard.text
     assert "Workflows" in dashboard.text
+    assert "/static/styles.css?v=workflow-3" in dashboard.text
+    assert "/static/app.js?v=workflow-3" in dashboard.text
+    batches = client.get("/batches")
+    assert "data-batch-form" in batches.text
     overview = client.get("/basislijsten?section=overview")
     assert overview.status_code == 200
     assert "data-add-row" not in overview.text

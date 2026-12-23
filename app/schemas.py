@@ -1,7 +1,7 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class BaseSchema(BaseModel):
@@ -179,6 +179,15 @@ class BatchCreate(BaseSchema):
     wort_at: datetime | None = None
     production_end_at: datetime | None = None
     remarks: str | None = None
+
+    @model_validator(mode="after")
+    def set_default_times(self):
+        if self.mash_start_at is not None:
+            if self.wort_at is None:
+                self.wort_at = self.mash_start_at + timedelta(hours=1)
+            if self.production_end_at is None:
+                self.production_end_at = self.mash_start_at + timedelta(hours=8)
+        return self
 
 
 class FermenterTransferCreate(BaseSchema):

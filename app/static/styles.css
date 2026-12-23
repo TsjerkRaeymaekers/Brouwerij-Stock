@@ -686,14 +686,15 @@ ol {
 }
 
 .app-shell {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  align-items: start;
+  display: flex;
+  align-items: flex-start;
 }
 
 .sidebar {
   position: sticky;
   top: 0;
+  flex: 0 0 260px;
+  width: 260px;
   height: 100vh;
   padding: 1.5rem 1rem;
   overflow-y: auto;
@@ -773,6 +774,7 @@ ol {
 }
 
 .main-content {
+  flex: 1 1 auto;
   width: auto;
   max-width: 1120px;
   min-width: 0;
@@ -817,6 +819,8 @@ ol {
   .sidebar {
     display: none;
     position: static;
+    flex: none;
+    width: auto;
     height: auto;
     max-height: 70vh;
     border-right: 0;

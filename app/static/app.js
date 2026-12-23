@@ -141,3 +141,49 @@ document.querySelectorAll(".sidebar a").forEach((link) => {
     sidebarToggle?.setAttribute("aria-expanded", "false");
   });
 });
+
+const batchForm = document.querySelector("[data-batch-form]");
+if (batchForm) {
+  const productionDate = batchForm.elements.namedItem("production_date");
+  const mashStart = batchForm.elements.namedItem("mash_start_at");
+  const wort = batchForm.elements.namedItem("wort_at");
+  const productionEnd = batchForm.elements.namedItem("production_end_at");
+  let wortManual = Boolean(wort.value);
+  let endManual = Boolean(productionEnd.value);
+
+  const toLocalInputValue = (date) => {
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  };
+
+  const updateBatchTimes = () => {
+    if (!mashStart.value) {
+      if (!wortManual) wort.value = "";
+      if (!endManual) productionEnd.value = "";
+      return;
+    }
+    const start = new Date(mashStart.value);
+    if (Number.isNaN(start.getTime())) return;
+    if (!wortManual) {
+      wort.value = toLocalInputValue(new Date(start.getTime() + 60 * 60 * 1000));
+    }
+    if (!endManual) {
+      productionEnd.value = toLocalInputValue(new Date(start.getTime() + 8 * 60 * 60 * 1000));
+    }
+  };
+
+  mashStart.addEventListener("input", updateBatchTimes);
+  mashStart.addEventListener("change", updateBatchTimes);
+  wort.addEventListener("input", () => {
+    wortManual = true;
+  });
+  productionEnd.addEventListener("input", () => {
+    endManual = true;
+  });
+  productionDate.addEventListener("change", () => {
+    if (!productionDate.value || !mashStart.value.includes("T")) return;
+    mashStart.value = `${productionDate.value}T${mashStart.value.split("T")[1]}`;
+    updateBatchTimes();
+  });
+  updateBatchTimes();
+}
