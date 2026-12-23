@@ -1218,6 +1218,26 @@ def create_basislijst_version_ui(
     return RedirectResponse(url="/basislijsten", status_code=303)
 
 
+@router.post(
+    "/ui/basislijst-versions/{version_id}/status",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def update_basislijst_status_ui(
+    request: Request,
+    version_id: int,
+    status: str = Form(...),
+    csrf_token: str | None = Form(None, alias="_csrf"),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf_token)
+    try:
+        services.update_basislijst_status(db, version_id, status)
+    except BusinessRuleError as exc:
+        return error_page("basislijsten.html", request, db, exc, basislijst_manage_context)
+    return RedirectResponse(url="/basislijsten?message=Basislijststatus%20opgeslagen", status_code=303)
+
+
 @router.post("/ui/basislijst-lines", include_in_schema=False)
 def create_basislijst_line_ui(
     basislijst_version_id: int = Form(...),

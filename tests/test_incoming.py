@@ -323,6 +323,17 @@ def test_brewfather_upload_without_api_key(db, client, monkeypatch):
 
 
 def test_brewfather_import_creates_basislijst(db, client):
+    beer = Beer(name="Brewfather Bier")
+    db.add(beer)
+    db.flush()
+    previous = BasislijstVersion(
+        beer_id=beer.id,
+        version_number="Vorige",
+        status="ACTIVE",
+        effective_from=date(2026, 1, 1),
+    )
+    db.add(previous)
+    db.commit()
     document = IncomingDocument(
         document_type="BREWFATHER_PDF",
         file_name="brewfather.pdf",
@@ -365,7 +376,7 @@ def test_brewfather_import_creates_basislijst(db, client):
     )
     assert response.status_code == 303, response.text
     beer = db.query(Beer).filter_by(name="Brewfather Bier").one()
-    version = db.query(BasislijstVersion).filter_by(beer_id=beer.id).one()
+    version = db.query(BasislijstVersion).filter_by(beer_id=beer.id, version_number="BF-1").one()
     lines = db.query(BasislijstLine).filter_by(basislijst_version_id=version.id).all()
     assert version.status == "DRAFT"
     assert version.document_reference == f"BREWFATHER:{document.id}"
@@ -374,6 +385,21 @@ def test_brewfather_import_creates_basislijst(db, client):
     db.refresh(document)
     assert document.status == "IMPORTED"
     assert client.get(f"/basislijsten/brewfather/{document.id}").status_code == 200
+    manage_page = client.get("/basislijsten")
+    assert manage_page.status_code == 200
+    assert f'action="/ui/basislijst-versions/{version.id}/status"' in manage_page.text
+    token = client.cookies.get("brewfather_csrf")
+    assert token
+    response = client.post(
+        f"/ui/basislijst-versions/{version.id}/status",
+        data={"status": "ACTIVE", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    db.refresh(previous)
+    db.refresh(version)
+    assert version.status == "ACTIVE"
+    assert previous.status == "INACTIVE"
 
 
 def test_brewfather_extraction_parses_recipe(monkeypatch):

@@ -1162,6 +1162,7 @@ def save_customs_office(db: Session, payload: CustomsOfficeCreate) -> CustomsOff
     return office
 
 
+_BASISLIJST_STATUSES = {"DRAFT", "ACTIVE", "APPROVED", "INACTIVE"}
 _ACTIVE_BASISLIJST_STATUSES = {"ACTIVE", "APPROVED"}
 
 
@@ -1182,6 +1183,24 @@ def create_basislijst_version(db: Session, payload: BasislijstVersionCreate) -> 
     version = BasislijstVersion(**payload.model_dump())
     try:
         db.add(version)
+        db.flush()
+        _deactivate_previous_basislijst_versions(db, version)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(version)
+    return version
+
+
+def update_basislijst_status(db: Session, version_id: int, status: str) -> BasislijstVersion:
+    if status not in _BASISLIJST_STATUSES:
+        raise BusinessRuleError("INVALID_BASISLIJST_STATUS", "Ongeldige basislijststatus")
+    version = db.get(BasislijstVersion, version_id)
+    if version is None:
+        raise BusinessRuleError("BASISLIJST_NOT_FOUND", "Basislijstversie bestaat niet")
+    try:
+        version.status = status
         db.flush()
         _deactivate_previous_basislijst_versions(db, version)
         db.commit()
@@ -1248,7 +1267,7 @@ def import_brewfather_recipe(
     status: str = "DRAFT",
     commit: bool = True,
 ) -> BasislijstVersion:
-    if status not in {"DRAFT", "ACTIVE", "APPROVED", "INACTIVE"}:
+    if status not in _BASISLIJST_STATUSES:
         raise BusinessRuleError("INVALID_BASISLIJST_STATUS", "Ongeldige basislijststatus")
     if not payload.items:
         raise BusinessRuleError("EMPTY_BASISLIJST", "Het geëxtraheerde recept bevat geen grondstoffen")
