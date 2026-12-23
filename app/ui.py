@@ -1,12 +1,15 @@
+import hmac
 import json
 import os
 import re
+import secrets
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -83,6 +86,61 @@ def create_record(db: Session, model, payload):
 
 def form_boolean(value) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes", "ja"}
+
+
+_CSRF_COOKIE = "brewfather_csrf"
+_BREWFATHER_RECIPES_CACHE = {"expires_at": 0.0, "recipes": []}
+
+
+def require_loopback(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Alleen lokale toegang is toegestaan")
+
+
+def ensure_csrf_token(request: Request) -> str:
+    token = request.cookies.get(_CSRF_COOKIE)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        request.state.new_csrf_token = token
+    request.state.csrf_token = token
+    return token
+
+
+def with_csrf_cookie(request: Request, response: Response):
+    token = getattr(request.state, "new_csrf_token", None)
+    if token:
+        response.set_cookie(
+            _CSRF_COOKIE,
+            token,
+            max_age=3600,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="strict",
+            path="/",
+        )
+    return response
+
+
+def validate_csrf(request: Request, supplied) -> None:
+    expected = request.cookies.get(_CSRF_COOKIE)
+    if (
+        not expected
+        or not isinstance(supplied, str)
+        or not supplied
+        or not hmac.compare_digest(expected, supplied)
+    ):
+        raise HTTPException(status_code=403, detail="Ongeldige CSRF-token")
+
+
+def _cached_brewfather_recipes(db: Session) -> list[dict]:
+    now = time.monotonic()
+    if now < _BREWFATHER_RECIPES_CACHE["expires_at"]:
+        return _BREWFATHER_RECIPES_CACHE["recipes"]
+    recipes = services.list_brewfather_recipes(db)
+    _BREWFATHER_RECIPES_CACHE["recipes"] = recipes
+    _BREWFATHER_RECIPES_CACHE["expires_at"] = now + 30
+    return recipes
 
 
 def inventory_context(db: Session):
@@ -359,11 +417,18 @@ def losses_context(db: Session):
 
 
 def error_page(template: str, request: Request, db: Session, exc: BusinessRuleError, context_func, **kwargs):
-    return templates.TemplateResponse(
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
         template,
-        {"request": request, **context_func(db, **kwargs), "error": f"{exc.code}: {exc.message}"},
+        {
+            "request": request,
+            **context_func(db, **kwargs),
+            "error": f"{exc.code}: {exc.message}",
+            "csrf_token": token,
+        },
         status_code=409,
     )
+    return with_csrf_cookie(request, response)
 
 
 @router.get("/inventory", include_in_schema=False)
@@ -772,26 +837,40 @@ def create_shipment_ui(
         return error_page("shipments.html", request, db, exc, shipments_context)
 
 
-@router.get("/configuration", include_in_schema=False)
+@router.get("/configuration", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def configuration_page(
     request: Request,
     db: Session = Depends(get_db),
     error: str | None = None,
     message: str | None = None,
 ):
-    return templates.TemplateResponse(
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
         "configuration.html",
-        {"request": request, **configuration_context(db), "error": error, "message": message},
+        {
+            "request": request,
+            **configuration_context(db),
+            "error": error,
+            "message": message,
+            "csrf_token": token,
+        },
     )
+    return with_csrf_cookie(request, response)
 
 
-@router.post("/ui/brewfather-api/credentials", include_in_schema=False)
+@router.post(
+    "/ui/brewfather-api/credentials",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
 def save_brewfather_credentials_ui(
     request: Request,
     user_id: str = Form(...),
     api_key: str | None = Form(None),
+    csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
+    validate_csrf(request, csrf_token)
     try:
         services.save_brewfather_credentials(db, user_id, api_key)
     except BusinessRuleError as exc:
@@ -1059,10 +1138,18 @@ def basislijsten_page(
     message: str | None = None,
     error: str | None = None,
 ):
-    return templates.TemplateResponse(
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
         "basislijsten.html",
-        {"request": request, **basislijst_manage_context(db), "message": message, "error": error},
+        {
+            "request": request,
+            **basislijst_manage_context(db),
+            "message": message,
+            "error": error,
+            "csrf_token": token,
+        },
     )
+    return with_csrf_cookie(request, response)
 
 
 @router.post("/ui/beers", include_in_schema=False)
@@ -1203,6 +1290,24 @@ def _brewfather_api_summary(raw_recipe: dict) -> dict:
     style = raw_recipe.get("style") or {}
     if not isinstance(style, dict):
         style = {}
+    try:
+        recipe = services.brewfather_recipe_from_api(raw_recipe)
+    except BusinessRuleError as exc:
+        items = []
+        warnings = []
+        error = f"{exc.code}: {exc.message}"
+    else:
+        items = [
+            {
+                "ingredient": item.ingredient,
+                "quantity_per_hl": item.quantity_per_hl,
+                "unit": item.unit,
+                "post_fermentation": item.post_fermentation,
+            }
+            for item in recipe.items
+        ]
+        warnings = recipe.warnings
+        error = None
     return {
         "id": raw_recipe.get("_id"),
         "name": raw_recipe.get("name") or "Naamloos recept",
@@ -1214,10 +1319,43 @@ def _brewfather_api_summary(raw_recipe: dict) -> dict:
             or "—"
         ),
         "og": raw_recipe.get("og"),
+        "recipe_items": items,
+        "warnings": warnings,
+        "error": error,
     }
 
 
-@router.get("/basislijsten/brewfather-api", include_in_schema=False)
+def _brewfather_api_response(
+    request: Request,
+    db: Session,
+    recipes: list[dict],
+    message: str | None = None,
+    error: str | None = None,
+    status_code: int = 200,
+    brewfather_warnings: list[dict] | None = None,
+):
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
+        "brewfather_api.html",
+        {
+            "request": request,
+            **services.brewfather_connection_info(db),
+            "recipes": recipes,
+            "message": message,
+            "error": error,
+            "csrf_token": token,
+            "brewfather_warnings": brewfather_warnings or [],
+        },
+        status_code=status_code,
+    )
+    return with_csrf_cookie(request, response)
+
+
+@router.get(
+    "/basislijsten/brewfather-api",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
 def brewfather_api_page(
     request: Request,
     db: Session = Depends(get_db),
@@ -1226,34 +1364,44 @@ def brewfather_api_page(
 ):
     connection = services.brewfather_connection_info(db)
     recipes = []
+    brewfather_warnings = []
     if connection["brewfather_configured"]:
         try:
+            raw_recipes = _cached_brewfather_recipes(db)
             recipes = [
                 _brewfather_api_summary(raw_recipe)
-                for raw_recipe in services.list_brewfather_recipes(db)
+                for raw_recipe in raw_recipes
                 if raw_recipe.get("_id")
             ]
+            brewfather_warnings = services.check_brewfather_recipes(
+                db,
+                current_recipes=raw_recipes,
+                persist=False,
+            )
         except BusinessRuleError as exc:
             error = f"{exc.code}: {exc.message}"
-    return templates.TemplateResponse(
-        "brewfather_api.html",
-        {
-            "request": request,
-            **connection,
-            "recipes": recipes,
-            "message": message,
-            "error": error,
-        },
+    return _brewfather_api_response(
+        request,
+        db,
+        recipes,
+        message=message,
+        error=error,
+        brewfather_warnings=brewfather_warnings,
     )
 
 
-@router.post("/ui/brewfather-api/import", include_in_schema=False)
+@router.post(
+    "/ui/brewfather-api/import",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
 async def import_brewfather_api_recipes(
     request: Request,
     status: str = Form("DRAFT"),
     db: Session = Depends(get_db),
 ):
     form = await request.form()
+    validate_csrf(request, form.get("_csrf"))
     recipe_ids = list(
         dict.fromkeys(
             str(value).strip()
@@ -1262,17 +1410,42 @@ async def import_brewfather_api_recipes(
         )
     )
     if not recipe_ids:
-        return RedirectResponse(
-            url="/basislijsten/brewfather-api?error=Selecteer%20minstens%20%C3%A9%C3%A9n%20recept",
-            status_code=303,
+        return _brewfather_api_response(
+            request,
+            db,
+            [],
+            error="Selecteer minstens één recept",
+            status_code=400,
         )
-    imported = []
+    if len(recipe_ids) > 50:
+        return _brewfather_api_response(
+            request,
+            db,
+            [],
+            error="Selecteer maximaal 50 recepten per import",
+            status_code=400,
+        )
+    prepared = []
     errors = []
     for recipe_id in recipe_ids:
-        document = None
         try:
             raw_recipe = services.get_brewfather_recipe(db, recipe_id)
             recipe = services.brewfather_recipe_from_api(raw_recipe)
+        except BusinessRuleError as exc:
+            errors.append(f"{recipe_id}: {exc.message}")
+        else:
+            prepared.append((raw_recipe, recipe))
+    if errors:
+        return _brewfather_api_response(
+            request,
+            db,
+            [_brewfather_api_summary(raw_recipe) for raw_recipe, _ in prepared],
+            error="; ".join(errors),
+            status_code=409,
+        )
+    try:
+        documents = []
+        for raw_recipe, recipe in prepared:
             document = IncomingDocument(
                 document_type="BREWFATHER_API",
                 file_name=f"{recipe.beer_name}.json",
@@ -1282,35 +1455,59 @@ async def import_brewfather_api_recipes(
                 extracted_data={"recipe": recipe.model_dump(mode="json")},
             )
             db.add(document)
-            db.commit()
-            db.refresh(document)
-            version = services.import_brewfather_recipe(db, document, recipe, status=status)
-            imported.append(version.beer.name if version.beer else recipe.beer_name)
-        except BusinessRuleError as exc:
-            db.rollback()
-            if document is not None:
-                document.status = "ERROR"
-                document.error_message = f"{exc.code}: {exc.message}"
-                db.add(document)
-                db.commit()
-            errors.append(f"{recipe_id}: {exc.message}")
-    if errors:
-        url = f"/basislijsten/brewfather-api?error={quote('; '.join(errors))}"
-        if imported:
-            url += f"&message={quote(f'{len(imported)} recept(en) geïmporteerd')}"
-        return RedirectResponse(url=url, status_code=303)
-    message = f"{len(imported)} Brewfather-recept(en) geïmporteerd: {', '.join(imported)}"
+            db.flush()
+            documents.append((document, recipe))
+        for document, recipe in documents:
+            services.import_brewfather_recipe(
+                db,
+                document,
+                recipe,
+                status=status,
+                commit=False,
+            )
+        db.commit()
+    except BusinessRuleError as exc:
+        db.rollback()
+        return _brewfather_api_response(
+            request,
+            db,
+            [_brewfather_api_summary(raw_recipe) for raw_recipe, _ in prepared],
+            error=f"Import mislukt; er is niets gewijzigd. {exc.message}",
+            status_code=409,
+        )
+    except Exception:
+        db.rollback()
+        return _brewfather_api_response(
+            request,
+            db,
+            [_brewfather_api_summary(raw_recipe) for raw_recipe, _ in prepared],
+            error="Import mislukt; er is niets gewijzigd.",
+            status_code=409,
+        )
+    message = f"{len(prepared)} Brewfather-recept(en) geïmporteerd"
     return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
 
 
-@router.post("/ui/brewfather-api/check", include_in_schema=False)
-def check_brewfather_api_recipes(db: Session = Depends(get_db)):
+@router.post(
+    "/ui/brewfather-api/check",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def check_brewfather_api_recipes(
+    request: Request,
+    csrf_token: str | None = Form(None, alias="_csrf"),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf_token)
     try:
         warnings = services.check_brewfather_recipes(db)
     except BusinessRuleError as exc:
-        return RedirectResponse(
-            url=f"/basislijsten?error={quote(f'{exc.code}: {exc.message}')}",
-            status_code=303,
+        return _brewfather_api_response(
+            request,
+            db,
+            [],
+            error=f"{exc.code}: {exc.message}",
+            status_code=409,
         )
     if warnings:
         message = f"{len(warnings)} Brewfather-waarschuwing(en) gevonden"

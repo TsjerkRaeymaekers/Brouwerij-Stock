@@ -21,6 +21,7 @@
   {% if brewfather_configured %}
   <p><a class="button" href="/basislijsten/brewfather-api">Recepten selecteren en importeren</a></p>
   <form method="post" action="/ui/brewfather-api/check">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button type="submit">Controleer nieuwe versies en afwijkingen</button>
   </form>
   <p class="muted">De controle vergelijkt de huidige Brewfather API-versie en receptinhoud met je geïmporteerde basislijsten. Er wordt niets automatisch overschreven.</p>

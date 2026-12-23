@@ -2,9 +2,24 @@ from copy import deepcopy
 
 import httpx
 import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
 
 from app import services
-from app.models import BasislijstVersion, IncomingDocument, Ingredient
+from app import ui as ui_module
+from app.main import app
+from app.models import AppSetting, BasislijstVersion, Beer, IncomingDocument, Ingredient
+
+
+@pytest.fixture(autouse=True)
+def brewfather_secret_key(monkeypatch):
+    monkeypatch.setenv("APP_SECRET_KEY", Fernet.generate_key().decode("ascii"))
+
+
+@pytest.fixture(autouse=True)
+def clear_brewfather_cache():
+    ui_module._BREWFATHER_RECIPES_CACHE["recipes"] = []
+    ui_module._BREWFATHER_RECIPES_CACHE["expires_at"] = 0.0
 
 
 def recipe_payload():
@@ -59,10 +74,23 @@ def brewfather_api(monkeypatch):
     return state
 
 
+def csrf_token(client, path):
+    response = client.get(path)
+    assert response.status_code == 200
+    return client.cookies.get("brewfather_csrf")
+
+
 def test_brewfather_credentials_are_configured_without_rendering_key(db, client):
+    token = csrf_token(client, "/configuration")
+    rejected = client.post(
+        "/ui/brewfather-api/credentials",
+        data={"user_id": "user-1", "api_key": "test-only-key", "_csrf": "wrong"},
+        follow_redirects=False,
+    )
+    assert rejected.status_code == 403
     response = client.post(
         "/ui/brewfather-api/credentials",
-        data={"user_id": "user-1", "api_key": "test-only-key"},
+        data={"user_id": "user-1", "api_key": "test-only-key", "_csrf": token},
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -70,6 +98,9 @@ def test_brewfather_credentials_are_configured_without_rendering_key(db, client)
     assert page.status_code == 200
     assert "Brewfather API" in page.text
     assert "test-only-key" not in page.text
+    stored_key = db.query(AppSetting).filter_by(key="brewfather.api_key").one()
+    assert stored_key.data_type == "secret_encrypted"
+    assert stored_key.value != "test-only-key"
     services.save_brewfather_credentials(db, "user-1", "")
     assert services.get_brewfather_credentials(db) == ("user-1", "test-only-key")
 
@@ -80,9 +111,12 @@ def test_brewfather_api_selection_and_import(db, client, brewfather_api):
     assert page.status_code == 200
     assert "API Bier" in page.text
     assert 'name="recipe_ids"' in page.text
+    assert "Pale Malt" in page.text
+    token = client.cookies.get("brewfather_csrf")
+    assert token
     response = client.post(
         "/ui/brewfather-api/import",
-        data={"recipe_ids": ["bf-1"], "status": "DRAFT"},
+        data={"recipe_ids": ["bf-1"], "status": "DRAFT", "_csrf": token},
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text
@@ -162,3 +196,169 @@ def test_brewfather_check_warns_for_local_basislijst_changes(db, brewfather_api)
     assert {warning["type"] for warning in warnings} == {"DIFFERS"}
     db.refresh(version)
     assert {warning["type"] for warning in version.brewfather_warning} == {"DIFFERS"}
+
+
+def test_api_draft_import_preserves_existing_beer_values(db):
+    beer = Beer(name="API Bier", plato=10, brewing_yield=80)
+    db.add(beer)
+    db.commit()
+    document = IncomingDocument(
+        document_type="BREWFATHER_API",
+        file_name="API Bier.json",
+        content_type="application/json",
+        file_data=b"{}",
+        status="REVIEW",
+    )
+    db.add(document)
+    db.commit()
+    services.import_brewfather_recipe(
+        db,
+        document,
+        services.brewfather_recipe_from_api(recipe_payload()),
+        status="DRAFT",
+    )
+    db.refresh(beer)
+    assert beer.plato == 10
+    assert beer.brewing_yield == 80
+
+
+def test_duplicate_long_version_numbers_get_unique_suffixes(db):
+    payload = services.brewfather_recipe_from_api(recipe_payload())
+    payload.beer_name = "LongVersionBeer"
+    payload.version_number = "x" * 50
+    documents = []
+    for _ in range(2):
+        document = IncomingDocument(
+            document_type="BREWFATHER_API",
+            file_name="long.json",
+            content_type="application/json",
+            file_data=b"{}",
+            status="REVIEW",
+        )
+        db.add(document)
+        db.commit()
+        db.refresh(document)
+        documents.append(document)
+    services.import_brewfather_recipe(db, documents[0], payload)
+    services.import_brewfather_recipe(db, documents[1], payload)
+    versions = db.query(BasislijstVersion).all()
+    assert len(versions) == 2
+    assert len({version.version_number for version in versions}) == 2
+    assert all(len(version.version_number) <= 50 for version in versions)
+
+
+def test_nullable_ingredient_is_skipped_with_review_warning(db):
+    raw_recipe = recipe_payload()
+    raw_recipe["yeasts"][0]["amount"] = None
+    recipe = services.brewfather_recipe_from_api(raw_recipe)
+    assert len(recipe.items) == 2
+    assert recipe.warnings
+    document = IncomingDocument(
+        document_type="BREWFATHER_API",
+        file_name="nullable.json",
+        content_type="application/json",
+        file_data=b"{}",
+        status="REVIEW",
+    )
+    db.add(document)
+    db.commit()
+    version = services.import_brewfather_recipe(db, document, recipe)
+    assert len(version.lines) == 2
+    assert version.brewfather_warning[0]["type"] == "IMPORT_WARNING"
+    services.check_brewfather_recipes(db, current_recipes=[raw_recipe])
+    db.refresh(version)
+    assert any(warning["type"] == "IMPORT_WARNING" for warning in version.brewfather_warning)
+
+
+def test_metadata_only_change_does_not_change_recipe_hash():
+    first = recipe_payload()
+    second = deepcopy(first)
+    second["notes"] = "alleen metadata"
+    assert services.brewfather_content_hash(first) == services.brewfather_content_hash(second)
+    second["fermentables"][0]["amount"] = 6
+    assert services.brewfather_content_hash(first) != services.brewfather_content_hash(second)
+
+
+def test_unlinked_basislijst_is_compared_by_unique_beer_name(db, brewfather_api):
+    raw_recipe = recipe_payload()
+    payload = services.brewfather_recipe_from_api(raw_recipe)
+    payload.source_recipe_id = None
+    payload.source_hash = None
+    document = IncomingDocument(
+        document_type="BREWFATHER_PDF",
+        file_name="legacy.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF",
+        status="REVIEW",
+    )
+    db.add(document)
+    db.commit()
+    version = services.import_brewfather_recipe(db, document, payload)
+    assert services.check_brewfather_recipes(db, current_recipes=[raw_recipe]) == []
+    version.lines[0].quantity_per_hl += 1
+    db.commit()
+    warnings = services.check_brewfather_recipes(db, current_recipes=[raw_recipe])
+    assert {warning["type"] for warning in warnings} == {"DIFFERS"}
+
+
+def test_api_import_is_all_or_nothing(db, client, brewfather_api):
+    services.save_brewfather_credentials(db, "user-1", "test-only-key")
+    first = recipe_payload()
+    second = deepcopy(first)
+    second["_id"] = "bf-2"
+    second["name"] = "Second Beer"
+    second["hops"].append({"name": "ConflictHop", "amount": 10, "use": "Boil"})
+    brewfather_api["recipes"] = [first, second]
+    db.add(Ingredient(name="ConflictHop", category="HOP", unit="kg"))
+    db.commit()
+    token = csrf_token(client, "/configuration")
+    response = client.post(
+        "/ui/brewfather-api/import",
+        data={"recipe_ids": ["bf-1", "bf-2"], "status": "DRAFT", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 409
+    assert db.query(BasislijstVersion).count() == 0
+    assert db.query(IncomingDocument).count() == 0
+    assert db.query(Beer).count() == 0
+
+
+def test_non_loopback_cannot_open_sensitive_configuration():
+    with TestClient(app, client=("203.0.113.10", 50000)) as remote_client:
+        assert remote_client.get("/configuration").status_code == 403
+
+
+def test_plaintext_brewfather_key_is_not_used(db):
+    db.add(AppSetting(key="brewfather.user_id", value="user-1", data_type="string"))
+    db.add(AppSetting(key="brewfather.api_key", value="plaintext", data_type="secret"))
+    db.commit()
+    assert services.get_brewfather_credentials(db) is None
+    assert services.brewfather_connection_info(db)["brewfather_configured"] is False
+
+
+def test_api_page_refreshes_warnings_automatically(db, client, brewfather_api):
+    services.save_brewfather_credentials(db, "user-1", "test-only-key")
+    raw_recipe = recipe_payload()
+    document = IncomingDocument(
+        document_type="BREWFATHER_API",
+        file_name="API Bier.json",
+        content_type="application/json",
+        file_data=b"{}",
+        status="REVIEW",
+    )
+    db.add(document)
+    db.commit()
+    version = services.import_brewfather_recipe(
+        db,
+        document,
+        services.brewfather_recipe_from_api(raw_recipe),
+    )
+    changed = deepcopy(raw_recipe)
+    changed["_versionNumber"] = "2"
+    changed["fermentables"][0]["amount"] = 6
+    brewfather_api["recipes"] = [changed]
+    response = client.get("/basislijsten/brewfather-api")
+    assert response.status_code == 200
+    assert "Nieuwe Brewfather-versie" in response.text
+    db.refresh(version)
+    assert version.brewfather_warning is None

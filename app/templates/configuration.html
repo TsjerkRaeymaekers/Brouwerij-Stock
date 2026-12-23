@@ -7,8 +7,9 @@
 <p>Controleer tarieven en categories vóór productiegebruik. De demowaarden zijn geen juridisch advies.</p>
 <section>
   <h2>Brewfather API</h2>
-  <p>Gebruik een API key met alleen de scope <code>recipes.read</code>. De API key wordt niet in de pagina getoond.</p>
+  <p>Gebruik een API key met alleen de scope <code>recipes.read</code>. Stel <code>APP_SECRET_KEY</code> in op een geldige Fernet-sleutel; de API key wordt versleuteld opgeslagen en niet in de pagina getoond.</p>
   <form method="post" action="/ui/brewfather-api/credentials">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Brewfather UserID <input name="user_id" value="{{ brewfather_user_id }}" required></label>
     <label>API key <input name="api_key" type="password" autocomplete="off" placeholder="{{ 'Bestaande key behouden' if brewfather_configured else 'Brewfather API key' }}"></label>
     <button type="submit">Brewfather-inloggegevens opslaan</button>

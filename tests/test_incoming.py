@@ -587,7 +587,7 @@ def test_ai_alias_suggestion_is_not_saved_until_confirmation(db, client, monkeyp
     assert alias.source == "AI"
 
 
-def test_brewfather_import_updates_existing_beer_plato(db):
+def test_approved_brewfather_import_updates_existing_beer_plato(db):
     beer = Beer(name="Brewfather Bier")
     db.add(beer)
     db.commit()
@@ -613,7 +613,7 @@ def test_brewfather_import_updates_existing_beer_plato(db):
             ],
         }
     )
-    services.import_brewfather_recipe(db, document, recipe)
+    services.import_brewfather_recipe(db, document, recipe, status="ACTIVE")
     db.refresh(beer)
     assert beer.plato == Decimal("12.5")
     assert beer.brewing_yield == Decimal("85")

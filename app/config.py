@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     app_name: str = "Brouwerij Stock"
     default_overfill_percent: Decimal = Decimal("20")
     default_headspace_percent: Decimal = Decimal("30")
+    app_secret_key: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

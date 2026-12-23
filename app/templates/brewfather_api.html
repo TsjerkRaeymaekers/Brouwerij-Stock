@@ -5,6 +5,12 @@
 <p><a href="/basislijsten">← Terug naar basislijsten</a> · <a href="/configuration">Brewfather-configuratie</a></p>
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if brewfather_warnings %}
+<div class="error">
+  <strong>Brewfather-waarschuwingen:</strong>
+  <ul>{% for warning in brewfather_warnings %}<li>{{ warning.beer_name }} — {{ warning.message }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
 {% if not brewfather_configured %}
 <p>Configureer eerst je Brewfather UserID en API key met de scope <code>recipes.read</code>.</p>
 <p><a class="button" href="/configuration">Open Configuratie</a></p>
@@ -12,6 +18,7 @@
 <p>Selecteer welke recepten je als nieuwe basislijstversie wilt toevoegen. Er wordt niets automatisch geïmporteerd of overschreven.</p>
 {% if recipes %}
 <form method="post" action="/ui/brewfather-api/import">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <label>Status van de nieuwe basislijstversies
     <select name="status">
       <option value="DRAFT">Concept — eerst controleren</option>
@@ -24,8 +31,23 @@
       <thead><tr><th>Toevoegen</th><th>Recept</th><th>Stijl</th><th>Brewfather-versie</th><th>OG</th></tr></thead>
       <tbody>
       {% for recipe in recipes %}<tr>
-        <td><input type="checkbox" name="recipe_ids" value="{{ recipe.id }}" aria-label="{{ recipe.name }} selecteren"></td>
-        <td>{{ recipe.name }}</td>
+        <td>
+          {% if recipe.error %}<span class="muted">Controleer de fout</span>{% else %}<input type="checkbox" name="recipe_ids" value="{{ recipe.id }}" aria-label="{{ recipe.name }} selecteren">{% endif %}
+        </td>
+        <td>
+          {{ recipe.name }}
+          <details>
+            <summary>Receptdetails</summary>
+            {% if recipe.error %}<p class="error">{{ recipe.error }}</p>{% endif %}
+            {% if recipe.warnings %}<ul>{% for warning in recipe.warnings %}<li class="error">{{ warning }}</li>{% endfor %}</ul>{% endif %}
+            {% if recipe.recipe_items %}
+            <table>
+              <thead><tr><th>Grondstof</th><th>Per hl</th><th>Na gisting</th></tr></thead>
+              <tbody>{% for item in recipe.recipe_items %}<tr><td>{{ item.ingredient }}</td><td>{{ item.quantity_per_hl }} {{ item.unit }}</td><td>{{ 'Ja' if item.post_fermentation else 'Nee' }}</td></tr>{% endfor %}</tbody>
+            </table>
+            {% else %}<p>Geen importeerbare ingrediëntregels.</p>{% endif %}
+          </details>
+        </td>
         <td>{{ recipe.style }}</td>
         <td>{{ recipe.version }}</td>
         <td>{{ recipe.og if recipe.og is not none else '—' }}</td>
@@ -35,13 +57,14 @@
   </div>
   <button type="submit">Geselecteerde recepten importeren</button>
 </form>
-{% else %}
-<p>Geen Brewfather-recepten gevonden of de API gaf geen recepten terug.</p>
+{% elif not error %}
+<p>Geen Brewfather-recepten gevonden.</p>
 {% endif %}
 <section>
   <h2>Basislijsten controleren</h2>
-  <p>Controleer of Brewfather een nieuwere versie of andere receptgegevens heeft voor reeds geïmporteerde recepten. De controle vergelijkt de huidige API-versie en inhoud; er wordt niets automatisch overschreven.</p>
+  <p>Controleer of Brewfather een nieuwere versie of andere receptgegevens heeft voor reeds geïmporteerde recepten. De controle wordt bij het openen van deze pagina uitgevoerd en kan handmatig worden herhaald; er wordt niets automatisch overschreven.</p>
   <form method="post" action="/ui/brewfather-api/check">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button type="submit">Controleer Brewfather nu</button>
   </form>
 </section>

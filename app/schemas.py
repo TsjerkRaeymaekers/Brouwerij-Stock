@@ -91,6 +91,7 @@ class BrewfatherRecipe(BaseSchema):
     source_version_number: str | None = None
     source_revision: str | None = None
     source_hash: str | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class BeerCreate(BaseSchema):

@@ -469,7 +469,7 @@ class AppSetting(Base):
     __tablename__ = "app_settings"
     id = Column(Integer, primary_key=True)
     key = Column(String(100), nullable=False, unique=True)
-    value = Column(String(200), nullable=False)
+    value = Column(Text, nullable=False)
     data_type = Column(String(30), nullable=False, default="string")
     updated_by = Column(String(100))
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)

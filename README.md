@@ -39,9 +39,11 @@ CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantit
 
 ## Brewfather API
 
-Maak in Brewfather via **Settings → API keys** een key met alleen `recipes.read` en vul je UserID en key in via **Configuratie**. Open daarna **Basislijsten → Recepten selecteren en importeren**. Je selecteert zelf de recepten en de status van de nieuwe basislijstversies; er wordt niets automatisch geïmporteerd.
+Maak in Brewfather via **Settings → API keys** een key met alleen `recipes.read`, stel `APP_SECRET_KEY` in op een geldige Fernet-sleutel en vul je UserID en key in via **Configuratie**. De API key wordt versleuteld opgeslagen en oude plaintext-sleutels worden niet meer gebruikt. De gevoelige Brewfather-routes zijn loopback-only en formulieren gebruiken CSRF-controle.
 
-Via **Controleer nieuwe versies en afwijkingen** worden de huidige Brewfather API-versie en receptinhoud vergeleken met geïmporteerde basislijsten. Waarschuwingen verschijnen bij een andere versie, gewijzigde inhoud of een niet meer teruggevonden recept. Dit is een handmatige controle van de beschikbare API-gegevens, geen achtergrond-synchronisatie; Brewfather stelt niet noodzakelijk alle historische versies via de API beschikbaar.
+Open daarna **Basislijsten → Recepten selecteren en importeren**. Je selecteert zelf de recepten, bekijkt de ingrediëntdetails en kiest de status van de nieuwe basislijstversies. Een selectie wordt als één transactie geïmporteerd: bij een fout wordt niets gedeeltelijk opgeslagen. Ontbrekende ingrediënthoeveelheden worden als reviewwaarschuwing gemarkeerd in plaats van stilzwijgend genegeerd.
+
+De Brewfather-pagina controleert bij het openen read-only automatisch de beschikbare API-gegevens en toont nieuwe waarschuwingen direct; via **Controleer nieuwe versies en afwijkingen** wordt de controle persistent gemaakt en handmatig herhaald. Geïmporteerde recepten worden op bron-ID vergeleken. Bestaande PDF- of handmatige basislijsten worden alleen meegenomen bij een unieke biernaam-match. Waarschuwingen verschijnen bij een andere versie, gewijzigde receptinhoud, lokale afwijkingen of een niet meer teruggevonden recept. Er is geen achtergrond-synchronisatie; Brewfather stelt niet noodzakelijk alle historische versies via de API beschikbaar.
 
 ## Tests
 
@@ -54,6 +56,7 @@ De tests gebruiken een in-memory SQLite-database. Productie en lokale ontwikkeli
 ## Configuratie
 
 - `DATABASE_URL`: databaseverbinding.
+- `APP_SECRET_KEY`: geldige Fernet-sleutel voor versleutelde Brewfather-credentials; verplicht zodra je een Brewfather API key opslaat.
 - `MISTRAL_API_KEY`: optionele API-sleutel voor Mistral OCR en gestructureerde extractie; nooit in de repository of templates zetten.
 - `MISTRAL_OCR_MODEL`: optioneel, standaard `mistral-ocr-latest`.
 - `MISTRAL_CHAT_MODEL`: optioneel, standaard `mistral-small-latest`.

@@ -14,7 +14,9 @@ import httpx
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app import brewfather_security
 from app.config import settings
+from app.errors import BusinessRuleError
 from app.models import (
     AppSetting,
     AuditEvent,
@@ -66,12 +68,9 @@ from app.schemas import (
 )
 
 
-class BusinessRuleError(Exception):
-    def __init__(self, code: str, message: str, details: dict | None = None):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.details = details or {}
+brewfather_connection_info = brewfather_security.connection_info
+get_brewfather_credentials = brewfather_security.get_credentials
+save_brewfather_credentials = brewfather_security.save_credentials
 
 
 def dec(value) -> Decimal:
@@ -133,61 +132,6 @@ def set_overfill_percent(db: Session, value: Decimal, updated_by: str | None = N
     )
     db.commit()
     return value
-
-
-_BREWFATHER_USER_SETTING = "brewfather.user_id"
-_BREWFATHER_KEY_SETTING = "brewfather.api_key"
-
-
-def brewfather_connection_info(db: Session) -> dict:
-    user = db.query(AppSetting).filter_by(key=_BREWFATHER_USER_SETTING).first()
-    api_key = db.query(AppSetting).filter_by(key=_BREWFATHER_KEY_SETTING).first()
-    return {
-        "brewfather_configured": bool(user and user.value and api_key and api_key.value),
-        "brewfather_user_id": user.value if user else "",
-    }
-
-
-def get_brewfather_credentials(db: Session) -> tuple[str, str] | None:
-    user = db.query(AppSetting).filter_by(key=_BREWFATHER_USER_SETTING).first()
-    api_key = db.query(AppSetting).filter_by(key=_BREWFATHER_KEY_SETTING).first()
-    if not user or not user.value or not api_key or not api_key.value:
-        return None
-    return user.value, api_key.value
-
-
-def save_brewfather_credentials(
-    db: Session,
-    user_id: str,
-    api_key: str | None = None,
-) -> None:
-    user_id = (user_id or "").strip()
-    api_key = (api_key or "").strip()
-    existing_user = db.query(AppSetting).filter_by(key=_BREWFATHER_USER_SETTING).first()
-    existing_key = db.query(AppSetting).filter_by(key=_BREWFATHER_KEY_SETTING).first()
-    if not user_id:
-        raise BusinessRuleError("BREWFATHER_USER_REQUIRED", "Brewfather UserID is verplicht")
-    if not api_key and (existing_key is None or not existing_key.value):
-        raise BusinessRuleError("BREWFATHER_API_KEY_REQUIRED", "Brewfather API key is verplicht")
-    if len(user_id) > 200 or (api_key and len(api_key) > 200):
-        raise BusinessRuleError("BREWFATHER_CREDENTIALS_INVALID", "Brewfather-inloggegevens zijn te lang")
-    if existing_user is None:
-        existing_user = AppSetting(key=_BREWFATHER_USER_SETTING, value=user_id, data_type="string")
-        db.add(existing_user)
-    else:
-        existing_user.value = user_id
-        existing_user.data_type = "string"
-    if api_key:
-        if existing_key is None:
-            existing_key = AppSetting(key=_BREWFATHER_KEY_SETTING, value=api_key, data_type="secret")
-            db.add(existing_key)
-        else:
-            existing_key.value = api_key
-            existing_key.data_type = "secret"
-    existing_user.updated_at = utc_now()
-    if existing_key is not None:
-        existing_key.updated_at = utc_now()
-    db.commit()
 
 
 def lot_balance(db: Session, lot_id: int) -> Decimal:
@@ -871,18 +815,27 @@ def extract_brewfather_recipe(document: IncomingDocument) -> BrewfatherRecipe:
 
 
 _BREWFATHER_API_ROOT = "https://api.brewfather.app/v2"
-_BREWFATHER_VOLATILE_FIELDS = {
-    "createdAt",
-    "updatedAt",
-    "data",
-    "img_url",
-    "_rev",
-    "_timestamp",
-    "_created",
-    "_timestamp_ms",
-    "_data_rev",
-    "_app_metadata",
-}
+_BREWFATHER_HASH_FIELDS = (
+    "name",
+    "batchSize",
+    "og",
+    "plato",
+    "efficiency",
+    "mashEfficiency",
+    "fermentables",
+    "hops",
+    "miscs",
+    "yeasts",
+)
+_BREWFATHER_HASH_INGREDIENT_FIELDS = (
+    "name",
+    "amount",
+    "unit",
+    "use",
+    "type",
+    "grainCategory",
+    "notFermentable",
+)
 
 
 def _brewfather_get(db: Session, path: str, params: dict | None = None):
@@ -990,11 +943,23 @@ def _positive_decimal(value, label: str) -> Decimal:
 
 
 def brewfather_content_hash(raw_recipe: dict) -> str:
-    content = {
-        key: value
-        for key, value in raw_recipe.items()
-        if key not in _BREWFATHER_VOLATILE_FIELDS and not key.startswith("_")
-    }
+    content = {}
+    for field in _BREWFATHER_HASH_FIELDS:
+        if field not in raw_recipe:
+            continue
+        value = raw_recipe[field]
+        if field in {"fermentables", "hops", "miscs", "yeasts"} and isinstance(value, list):
+            value = [
+                {
+                    key: item[key]
+                    for key in _BREWFATHER_HASH_INGREDIENT_FIELDS
+                    if isinstance(item, dict) and key in item
+                }
+                if isinstance(item, dict)
+                else item
+                for item in value
+            ]
+        content[field] = value
     serialized = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
@@ -1021,6 +986,7 @@ def brewfather_recipe_from_api(raw_recipe: dict) -> BrewfatherRecipe:
         )
     batch_size = _positive_decimal(raw_recipe.get("batchSize"), "batchSize")
     items = []
+    warnings = []
     collections = (
         ("fermentables", "kg", "FERMENTABLE"),
         ("hops", "g", "HOP"),
@@ -1036,31 +1002,29 @@ def brewfather_recipe_from_api(raw_recipe: dict) -> BrewfatherRecipe:
             )
         for entry in entries:
             if not isinstance(entry, dict):
-                raise BusinessRuleError(
-                    "BREWFATHER_RECIPE_INVALID",
-                    f"Ongeldig ingrediëntobject in {collection}",
-                )
+                warnings.append(f"Ongeldig ingrediëntobject in {collection} overgeslagen")
+                continue
             ingredient = _api_text(entry.get("name"))
             if not ingredient or entry.get("amount") is None:
-                raise BusinessRuleError(
-                    "BREWFATHER_RECIPE_INVALID",
-                    f"Ingrediënt in {collection} mist een naam of hoeveelheid",
+                warnings.append(
+                    f"{ingredient or f'Onbekend ingrediënt in {collection}'}: naam of hoeveelheid ontbreekt; regel overgeslagen"
                 )
-            amount = _positive_decimal(entry.get("amount"), ingredient)
+                continue
+            try:
+                amount = _positive_decimal(entry.get("amount"), ingredient)
+            except BusinessRuleError:
+                warnings.append(f"{ingredient}: ongeldige hoeveelheid; regel overgeslagen")
+                continue
             unit = _api_text(entry.get("unit")) or default_unit
             if not unit:
-                raise BusinessRuleError(
-                    "BREWFATHER_RECIPE_INVALID",
-                    f"Ingrediënt {ingredient} mist een eenheid",
-                )
+                warnings.append(f"{ingredient}: eenheid ontbreekt; regel overgeslagen")
+                continue
             quantity = (amount * Decimal("100") / batch_size).quantize(
                 Decimal("0.000001"), rounding=ROUND_HALF_UP
             )
             if quantity <= 0:
-                raise BusinessRuleError(
-                    "BREWFATHER_RECIPE_INVALID",
-                    f"Hoeveelheid per hl voor {ingredient} is te klein",
-                )
+                warnings.append(f"{ingredient}: hoeveelheid per hl is te klein; regel overgeslagen")
+                continue
             category = _api_text(entry.get("grainCategory") or entry.get("type")) or default_category
             if collection == "fermentables":
                 fermentable = not bool(entry.get("notFermentable")) and fermentable_for_category(
@@ -1121,6 +1085,7 @@ def brewfather_recipe_from_api(raw_recipe: dict) -> BrewfatherRecipe:
             source_version_number=source_version_number,
             source_revision=source_revision,
             source_hash=brewfather_content_hash(raw_recipe),
+            warnings=warnings,
         )
     except (ValueError, TypeError) as exc:
         raise BusinessRuleError(
@@ -1239,11 +1204,30 @@ def create_basislijst_lines(db: Session, payloads: list[BasislijstLineCreate]) -
     return lines
 
 
+def _unique_basislijst_version_number(
+    db: Session,
+    beer_id: int,
+    base_number: str,
+    document_id: int,
+) -> str:
+    base_number = base_number[:50]
+    candidate = base_number
+    counter = 0
+    while db.query(BasislijstVersion).filter_by(
+        beer_id=beer_id, version_number=candidate
+    ).first():
+        counter += 1
+        suffix = f"-{document_id}" + (f"-{counter}" if counter > 1 else "")
+        candidate = f"{base_number[:50 - len(suffix)]}{suffix}"
+    return candidate
+
+
 def import_brewfather_recipe(
     db: Session,
     document: IncomingDocument,
     payload: BrewfatherRecipe,
     status: str = "DRAFT",
+    commit: bool = True,
 ) -> BasislijstVersion:
     if status not in {"DRAFT", "ACTIVE", "APPROVED", "INACTIVE"}:
         raise BusinessRuleError("INVALID_BASISLIJST_STATUS", "Ongeldige basislijststatus")
@@ -1261,17 +1245,17 @@ def import_brewfather_recipe(
             db.add(beer)
             db.flush()
         else:
-            if payload.plato is not None:
+            should_update_beer = status in {"ACTIVE", "APPROVED"}
+            if should_update_beer and payload.plato is not None:
                 beer.plato = payload.plato
-            if payload.brewing_yield is not None:
+            if should_update_beer and payload.brewing_yield is not None:
                 beer.brewing_yield = payload.brewing_yield
-        version_number = payload.version_number or f"BREWFATHER-{document.id}"
-        duplicate = db.query(BasislijstVersion).filter_by(
-            beer_id=beer.id,
-            version_number=version_number,
-        ).first()
-        if duplicate:
-            version_number = f"{version_number}-{document.id}"[:50]
+        version_number = _unique_basislijst_version_number(
+            db,
+            beer.id,
+            payload.version_number or f"BREWFATHER-{document.id}",
+            document.id,
+        )
         source_prefix = "BREWFATHER_API" if document.document_type == "BREWFATHER_API" else "BREWFATHER"
         version = BasislijstVersion(
             beer_id=beer.id,
@@ -1285,6 +1269,10 @@ def import_brewfather_recipe(
             brewfather_revision=payload.source_revision,
             brewfather_content_hash=payload.source_hash,
             brewfather_checked_at=utc_now() if payload.source_recipe_id else None,
+            brewfather_warning=[
+                {"type": "IMPORT_WARNING", "message": message}
+                for message in payload.warnings
+            ] or None,
         )
         db.add(version)
         db.flush()
@@ -1329,14 +1317,18 @@ def import_brewfather_recipe(
             )
         document.status = "IMPORTED"
         document.error_message = None
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     except BusinessRuleError:
         db.rollback()
         raise
     except Exception as exc:
         db.rollback()
         raise BusinessRuleError("BREWFATHER_IMPORT_FAILED", "Het Brewfather-recept kon niet worden geïmporteerd") from exc
-    db.refresh(version)
+    if commit:
+        db.refresh(version)
     return version
 
 
@@ -1408,6 +1400,8 @@ def _basislijst_differs_from_api(db: Session, version: BasislijstVersion, curren
     beer = db.get(Beer, version.beer_id)
     if beer is None:
         return True
+    if normalize_alias(beer.name) != normalize_alias(api_recipe.beer_name):
+        return True
     if api_recipe.plato is not None and dec(beer.plato) != dec(api_recipe.plato):
         return True
     if api_recipe.brewing_yield is not None and dec(beer.brewing_yield) != dec(api_recipe.brewing_yield):
@@ -1415,28 +1409,46 @@ def _basislijst_differs_from_api(db: Session, version: BasislijstVersion, curren
     return _api_basislijst_items(db, api_recipe) != _local_basislijst_items(version)
 
 
-def check_brewfather_recipes(db: Session) -> list[dict]:
-    linked_versions = (
-        db.query(BasislijstVersion)
-        .filter(BasislijstVersion.brewfather_recipe_id.is_not(None))
-        .order_by(BasislijstVersion.id)
-        .all()
-    )
-    if not linked_versions:
+def check_brewfather_recipes(
+    db: Session,
+    current_recipes: list[dict] | None = None,
+    persist: bool = True,
+) -> list[dict]:
+    versions = db.query(BasislijstVersion).order_by(BasislijstVersion.id).all()
+    if not versions:
         return []
-    current_recipes = list_brewfather_recipes(db)
+    if current_recipes is None:
+        current_recipes = list_brewfather_recipes(db)
     current_by_id = {
         _api_text(recipe.get("_id")): recipe
         for recipe in current_recipes
         if _api_text(recipe.get("_id"))
     }
+    current_by_name: dict[str, list[dict]] = {}
+    for recipe in current_recipes:
+        name = normalize_alias(_api_text(recipe.get("name")) or "")
+        if name:
+            current_by_name.setdefault(name, []).append(recipe)
     checked_at = utc_now()
     warning_entries = []
-    for version in linked_versions:
-        current = current_by_id.get(version.brewfather_recipe_id)
-        messages = []
+    for version in versions:
+        import_warnings = [
+            warning
+            for warning in (version.brewfather_warning or [])
+            if warning.get("type") == "IMPORT_WARNING"
+        ]
         beer = db.get(Beer, version.beer_id)
         beer_name = beer.name if beer else str(version.beer_id)
+        current = None
+        if version.brewfather_recipe_id:
+            current = current_by_id.get(version.brewfather_recipe_id)
+        elif beer:
+            matches = current_by_name.get(normalize_alias(beer.name), [])
+            if len(matches) == 1:
+                current = matches[0]
+            else:
+                continue
+        messages = []
         if current is None:
             messages.append(
                 {
@@ -1476,8 +1488,9 @@ def check_brewfather_recipes(db: Session) -> list[dict]:
                         ),
                     }
                 )
-        version.brewfather_warning = messages or None
-        version.brewfather_checked_at = checked_at
+        if persist:
+            version.brewfather_warning = import_warnings + messages or None
+            version.brewfather_checked_at = checked_at
         for message in messages:
             warning_entries.append(
                 {
@@ -1487,7 +1500,8 @@ def check_brewfather_recipes(db: Session) -> list[dict]:
                     **message,
                 }
             )
-    db.commit()
+    if persist:
+        db.commit()
     return warning_entries
 
 
