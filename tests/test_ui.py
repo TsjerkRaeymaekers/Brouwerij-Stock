@@ -48,6 +48,8 @@ def test_ui_stylesheet_is_served(client):
     assert response.status_code == 200
     assert "--font-display" in response.text
     assert "@media (max-width: 800px)" in response.text
+    assert "@media (max-width: 1200px)" in response.text
+    assert "table-layout: fixed" in response.text
     script = client.get("/static/app.js")
     assert script.status_code == 200
     assert "slice(0, 5)" in script.text
@@ -206,6 +208,7 @@ def test_ingredient_list_search_and_pagination(db, client):
     first_page = client.get("/inventory?section=ingredients")
     assert first_page.status_code == 200
     assert 'name="q"' in first_page.text
+    assert 'data-label="Actie"' in first_page.text
     assert "pagina 1 van 2" in first_page.text
     assert "Zone 00" in first_page.text
     assert "Zone 24" not in first_page.text
@@ -283,8 +286,8 @@ def test_workflow_sidebar_and_basislijst_sections(db, client):
     assert 'id="sidebar"' in dashboard.text
     assert "data-sidebar-toggle" in dashboard.text
     assert "Workflows" in dashboard.text
-    assert "/static/styles.css?v=workflow-4" in dashboard.text
-    assert "/static/app.js?v=workflow-4" in dashboard.text
+    assert "/static/styles.css?v=workflow-5" in dashboard.text
+    assert "/static/app.js?v=workflow-5" in dashboard.text
     batches = client.get("/batches")
     assert "data-batch-form" in batches.text
     overview = client.get("/basislijsten?section=overview")

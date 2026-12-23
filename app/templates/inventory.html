@@ -55,17 +55,17 @@
   <tbody>
   {% for ingredient in ingredient_rows %}
   <tr>
-    <td><input name="name" value="{{ ingredient.name }}" required form="ingredient-{{ ingredient.id }}" aria-label="Naam {{ ingredient.name }}"></td>
-    <td><input name="category" value="{{ ingredient.category }}" required form="ingredient-{{ ingredient.id }}" aria-label="Categorie {{ ingredient.name }}"></td>
-    <td><input name="unit" value="{{ ingredient.unit }}" required form="ingredient-{{ ingredient.id }}" aria-label="Eenheid {{ ingredient.name }}"></td>
-    <td><input name="min_stock" type="number" min="0" step="0.000001" value="{{ ingredient.min_stock }}" form="ingredient-{{ ingredient.id }}" aria-label="Minimale voorraad {{ ingredient.name }}"></td>
-    <td>
+    <td data-label="Grondstof"><input name="name" value="{{ ingredient.name }}" required form="ingredient-{{ ingredient.id }}" aria-label="Naam {{ ingredient.name }}"></td>
+    <td data-label="Categorie"><input name="category" value="{{ ingredient.category }}" required form="ingredient-{{ ingredient.id }}" aria-label="Categorie {{ ingredient.name }}"></td>
+    <td data-label="Eenheid"><input name="unit" value="{{ ingredient.unit }}" required form="ingredient-{{ ingredient.id }}" aria-label="Eenheid {{ ingredient.name }}"></td>
+    <td data-label="Min. voorraad"><input name="min_stock" type="number" min="0" step="0.000001" value="{{ ingredient.min_stock }}" form="ingredient-{{ ingredient.id }}" aria-label="Minimale voorraad {{ ingredient.name }}"></td>
+    <td data-label="Vergistbaar / accijns">
       <label>
         <input type="checkbox" name="fermentable" value="true" form="ingredient-{{ ingredient.id }}" aria-label="Vergistbaar / accijns {{ ingredient.name }}" {% if ingredient.fermentable %}checked{% endif %}>
         <span>{{ 'Ja' if ingredient.fermentable else 'Nee' }}</span>
       </label>
     </td>
-    <td>
+    <td data-label="Actie">
       <form id="ingredient-{{ ingredient.id }}" method="post" action="/ui/ingredients/{{ ingredient.id }}/details" class="inline-form">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="q" value="{{ query }}">
