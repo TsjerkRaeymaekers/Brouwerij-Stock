@@ -41,7 +41,7 @@ CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantit
 
 Maak in Brewfather via **Settings → API keys** een key met alleen `recipes.read`, stel `APP_SECRET_KEY` in op een geldige Fernet-sleutel en vul je UserID en key in via **Configuratie**. De API key wordt versleuteld opgeslagen en oude plaintext-sleutels worden niet meer gebruikt. De gevoelige Brewfather-routes zijn loopback-only en formulieren gebruiken CSRF-controle.
 
-Bij **Configuratie** kun je de Brewfather-mapselectie op **Master** zetten. De API heeft geen aparte mappenendpoint; de applicatie filtert daarom het `path`-veld van de recepten. Alleen **Master** en de submappen daarvan worden getoond, geïmporteerd en gecontroleerd. Recepten in **Default** of andere mappen blijven buiten beschouwing, ook als je een recept-ID handmatig invult.
+Bij **Configuratie** kun je de Brewfather-mapselectie op **Masters** zetten. De API heeft geen aparte mappenendpoint; de applicatie filtert daarom het `path`-veld van de recepten. Alleen **Masters** en de submappen daarvan worden getoond, geïmporteerd en gecontroleerd. Recepten in **Default** of andere mappen blijven buiten beschouwing, ook als je een recept-ID handmatig invult.
 
 Open daarna **Basislijsten → Recepten selecteren en importeren**. Je selecteert zelf de recepten, bekijkt de ingrediëntdetails en kiest de status van de nieuwe basislijstversies. Een selectie wordt als één transactie geïmporteerd: bij een fout wordt niets gedeeltelijk opgeslagen. Ontbrekende ingrediënthoeveelheden worden als reviewwaarschuwing gemarkeerd in plaats van stilzwijgend genegeerd.
 

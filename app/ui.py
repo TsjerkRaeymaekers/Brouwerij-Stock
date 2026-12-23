@@ -871,7 +871,7 @@ def save_brewfather_credentials_ui(
     request: Request,
     user_id: str = Form(...),
     api_key: str | None = Form(None),
-    folder: str = Form("Master"),
+    folder: str = Form("Masters"),
     csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):

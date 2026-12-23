@@ -886,13 +886,13 @@ def _brewfather_get(db: Session, path: str, params: dict | None = None):
 
 
 def brewfather_recipe_matches_folder(raw_recipe: dict, folder: str) -> bool:
-    if folder != brewfather_security.BREWFATHER_FOLDER_MASTER:
+    if folder != brewfather_security.BREWFATHER_FOLDER_MASTERS:
         return False
     if "path" not in raw_recipe:
         return True
     path = str(raw_recipe.get("path") or "").replace("\\", "/").strip().strip("/")
-    return path == brewfather_security.BREWFATHER_FOLDER_MASTER or path.startswith(
-        f"{brewfather_security.BREWFATHER_FOLDER_MASTER}/"
+    return path == brewfather_security.BREWFATHER_FOLDER_MASTERS or path.startswith(
+        f"{brewfather_security.BREWFATHER_FOLDER_MASTERS}/"
     )
 
 
@@ -933,7 +933,7 @@ def get_brewfather_recipe(db: Session, recipe_id: str, folder: str | None = None
     if folder is not None and not brewfather_recipe_matches_folder(payload, folder):
         raise BusinessRuleError(
             "BREWFATHER_FOLDER_MISMATCH",
-            "Alleen recepten uit de map Master kunnen worden geïmporteerd",
+            "Alleen recepten uit de map Masters kunnen worden geïmporteerd",
         )
     return payload
 

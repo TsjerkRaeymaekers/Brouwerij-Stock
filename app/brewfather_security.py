@@ -10,7 +10,11 @@ from app.models import AppSetting, utc_now
 _BREWFATHER_USER_SETTING = "brewfather.user_id"
 _BREWFATHER_KEY_SETTING = "brewfather.api_key"
 _BREWFATHER_FOLDER_SETTING = "brewfather.folder"
-BREWFATHER_FOLDER_MASTER = "Master"
+BREWFATHER_FOLDER_MASTERS = "Masters"
+_BREWFATHER_FOLDER_ALIASES = {
+    "Master": BREWFATHER_FOLDER_MASTERS,
+    BREWFATHER_FOLDER_MASTERS: BREWFATHER_FOLDER_MASTERS,
+}
 
 
 def _fernet() -> Fernet:
@@ -49,10 +53,9 @@ def connection_info(db: Session) -> dict:
     return {
         "brewfather_configured": bool(user and user.value and _decrypt(api_key)),
         "brewfather_user_id": user.value if user else "",
-        "brewfather_folder": (
-            folder.value
-            if folder and folder.value == BREWFATHER_FOLDER_MASTER
-            else BREWFATHER_FOLDER_MASTER
+        "brewfather_folder": _BREWFATHER_FOLDER_ALIASES.get(
+            folder.value if folder else "",
+            BREWFATHER_FOLDER_MASTERS,
         ),
     }
 
@@ -70,7 +73,7 @@ def save_credentials(
     db: Session,
     user_id: str,
     api_key: str | None = None,
-    folder: str = BREWFATHER_FOLDER_MASTER,
+    folder: str = BREWFATHER_FOLDER_MASTERS,
 ) -> None:
     user_id = (user_id or "").strip()
     api_key = (api_key or "").strip()
@@ -80,10 +83,10 @@ def save_credentials(
     existing_folder = db.query(AppSetting).filter_by(key=_BREWFATHER_FOLDER_SETTING).first()
     if not user_id:
         raise BusinessRuleError("BREWFATHER_USER_REQUIRED", "Brewfather UserID is verplicht")
-    if folder != BREWFATHER_FOLDER_MASTER:
+    if folder != BREWFATHER_FOLDER_MASTERS:
         raise BusinessRuleError(
             "BREWFATHER_FOLDER_INVALID",
-            "Alleen de Brewfather-map Master is toegestaan",
+            "Alleen de Brewfather-map Masters is toegestaan",
         )
     if not api_key and (
         existing_key is None
@@ -117,12 +120,12 @@ def save_credentials(
     if existing_folder is None:
         existing_folder = AppSetting(
             key=_BREWFATHER_FOLDER_SETTING,
-            value=BREWFATHER_FOLDER_MASTER,
+            value=BREWFATHER_FOLDER_MASTERS,
             data_type="string",
         )
         db.add(existing_folder)
     else:
-        existing_folder.value = BREWFATHER_FOLDER_MASTER
+        existing_folder.value = BREWFATHER_FOLDER_MASTERS
         existing_folder.data_type = "string"
     existing_user.updated_at = utc_now()
     if existing_key is not None:
