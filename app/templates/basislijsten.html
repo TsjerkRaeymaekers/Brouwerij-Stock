@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Basislijsten · Brouwerij Stock{% endblock %}
+{% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Basislijsten secties">
+  <a href="/basislijsten?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/basislijsten?section=bieren" {% if section == 'bieren' %}class="active" aria-current="page"{% endif %}>Bieren</a>
+  <a href="/basislijsten?section=versions" {% if section == 'versions' %}class="active" aria-current="page"{% endif %}>Versies</a>
+  <a href="/basislijsten?section=receptuur" {% if section == 'receptuur' %}class="active" aria-current="page"{% endif %}>Receptuurregels</a>
+  <a href="/basislijsten?section=import" {% if section == 'import' %}class="active" aria-current="page"{% endif %}>Importeren</a>
+</nav>
+{% macro ingredient_combobox(index) %}
+<div class="ingredient-combobox" data-ingredient-combobox>
+  <input type="text" class="ingredient-search" placeholder="Zoek grondstof..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Zoek grondstof rij {{ index + 1 }}">
+  <input type="hidden" name="ingredient_id_{{ index }}" class="ingredient-id">
+  <div class="ingredient-options" role="listbox" hidden>
+    {% for ingredient in ingredients %}<button type="button" class="ingredient-option" role="option" data-id="{{ ingredient.id }}" data-name="{{ ingredient.name }}" data-search="{{ ingredient.name|lower }} {{ ingredient.unit|lower }}">{{ ingredient.name }} <span>{{ ingredient.unit }}</span></button>{% endfor %}
+    <div class="ingredient-empty" hidden>Geen resultaten</div>
+    <div class="ingredient-more" hidden>Typ om te filteren</div>
+  </div>
+</div>
+{% endmacro %}
+<h1>Basislijsten en receptuur</h1>
+<p>Beheer per biernaam de graden Plato en de hoeveelheden en aard van de grondstoffen per hectoliter eindproduct. Een biernaam is de unieke naam van het bier, bijvoorbeeld ‘Tripel’. Elke basislijstversie hangt aan deze biernaam. <a href="/reports/basislijst">Printbaar basislijstrapport</a>.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if message %}<p class="message">{{ message }}</p>{% endif %}
+<p><a href="/reports/basis-lijsten/pdf">Download alle versies (PDF)</a></p>
+{% if basislijst_conflicts %}
+<section class="error" id="basislijst-conflicten">
+  <h2>Meerdere actieve basislijsten</h2>
+  <p>Er zijn oude of gelijktijdige activaties nog aanwezig in de database. Kies per biernaam één versie; de andere actieve of goedgekeurde versies worden automatisch inactief.</p>
+  {% for conflict in basislijst_conflicts %}
+  <form method="post" action="/ui/basislijsten/{{ conflict.beer_id }}/resolve-active">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <p><strong>{{ conflict.beer.name if conflict.beer else 'Onbekende biernaam' }}</strong></p>
+    {% for version in conflict.versions %}
+    <label><input type="radio" name="version_id" value="{{ version.id }}" required> Versie {{ version.version_number }} ({{ version.status }})</label>
+    {% endfor %}
+    <button type="submit">Herstel met de geselecteerde versie</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+{% if section in ['all', 'import'] %}
+<section>
+  <h2>Brewfather API</h2>
+  {% if brewfather_configured %}
+  <p><a class="button" href="/basislijsten/brewfather-api">Recepten selecteren en importeren</a></p>
+  <form method="post" action="/ui/brewfather-api/check">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button type="submit">Controleer nieuwe versies en afwijkingen</button>
+  </form>
+  <p class="muted">De controle vergelijkt de huidige Brewfather API-versie en receptinhoud met je geïmporteerde basislijsten. Er wordt niets automatisch overschreven.</p>
+  {% if brewfather_warning_count %}<p class="error">{{ brewfather_warning_count }} Brewfather-waarschuwing(en); controleer de gemarkeerde basislijsten hieronder.</p>{% endif %}
+  {% else %}
+  <p>Brewfather API is nog niet geconfigureerd. <a href="/configuration?section=integrations">Open Configuratie</a> om je UserID en API key in te stellen.</p>
+  {% endif %}
+</section>
+<section>
+  <h2>Importeer een Brewfather PDF</h2>
+  <p>Exporteer je recept als PDF uit Brewfather en sleep het hieronder naar de pagina.</p>
+  {% if not ai_configured %}<p class="message">Voor AI-extractie moet <code>MISTRAL_API_KEY</code> als environmentvariabele zijn ingesteld.</p>{% endif %}
+  <form method="post" action="/ui/brewfather/upload" enctype="multipart/form-data">
+    <div class="drop-zone" data-drop-zone>
+      <input type="file" name="file" accept="application/pdf,.pdf" required data-file-input>
+      <p data-file-name>Sleep een Brewfather PDF hierheen of kies een bestand.</p>
+    </div>
+    <button type="submit">PDF uploaden en recept lezen</button>
+  </form>
+</section>
+{% endif %}
+{% if section in ['all', 'bieren'] %}
+<form method="post" action="/ui/beers">
+  <h2>Nieuwe biernaam</h2>
+  <label>Naam bier <input name="name" required></label>
+  <label>Beschrijving <input name="description"></label>
+  <label>Graden Plato <input name="plato" type="number" step="0.01"></label>
+  <label>Brouwrendement <input name="brewing_yield" type="number" step="0.01"></label>
+  <button type="submit">Biernaam opslaan</button>
+</form>
+<section>
+  <h2>Bestaande biernamen</h2>
+  <p>Deze Plato- en rendementwaarden worden gebruikt in de basislijstrapporten en brouwaangifte.</p>
+  {% for beer in beers %}
+  <form method="post" action="/ui/beers/{{ beer.id }}">
+    <h3>{{ beer.name }}</h3>
+    <label>Graden Plato <input name="plato" type="number" min="0.01" step="0.01" value="{{ beer.plato if beer.plato is not none else '' }}" required></label>
+    <label>Brouwrendement <input name="brewing_yield" type="number" step="0.01" value="{{ beer.brewing_yield if beer.brewing_yield is not none else '' }}"></label>
+    <button type="submit">Plato en rendement opslaan</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+{% if section in ['all', 'versions'] %}
+<form method="post" action="/ui/basislijst-versions">
+  <h2>Nieuwe basislijstversie</h2>
+  <label>Naam bier
+    <select name="beer_id" required>{% for beer in beers %}<option value="{{ beer.id }}">{{ beer.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Versie <input name="version_number" required></label>
+  <label>Status
+    <select name="status"><option value="DRAFT">Concept</option><option value="ACTIVE">Actief</option><option value="APPROVED">Goedgekeurd</option><option value="INACTIVE">Inactief</option></select>
+  </label>
+  <p class="muted">Bij Actief of Goedgekeurd wordt de vorige actieve versie van dezelfde biernaam automatisch inactief.</p>
+  <label>Van kracht vanaf <input name="effective_from" type="date" required></label>
+  <label>Van kracht tot <input name="effective_to" type="date"></label>
+  <label>Documentreferentie <input name="document_reference"></label>
+  <button type="submit">Basislijst aanmaken</button>
+</form>
+{% endif %}
+{% if section in ['all', 'receptuur'] %}
+<form method="post" action="/ui/basislijst-lines/bulk" data-dynamic-form>
+  <h2>Receptuurregels toevoegen</h2>
+  <label>Basislijstversie
+    <select name="basislijst_version_id" required>{% for row in version_rows %}<option value="{{ row.version.id }}">{{ row.beer.name }} — {{ row.version.version_number }}</option>{% endfor %}</select>
+  </label>
+  <p class="muted">Vul de grondstoffen in de tabel in. Lege rijen worden overgeslagen; alle ingevulde regels worden in één keer opgeslagen.</p>
+  <div class="table-scroll" data-dynamic-rows>
+    <table class="form-table">
+      <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
+      <tbody>
+      {% for index in bulk_rows %}
+        <tr>
+          <td>{{ ingredient_combobox(index) }}</td>
+          <td><input name="quantity_per_hl_{{ index }}" type="number" min="0.000001" step="0.000001" aria-label="Hoeveelheid rij {{ index + 1 }}"></td>
+          <td><input name="unit_{{ index }}" value="kg" data-default-value="kg" aria-label="Eenheid rij {{ index + 1 }}"></td>
+          <td><input name="post_fermentation_{{ index }}" type="checkbox" value="true" aria-label="Toevoeging na gisting rij {{ index + 1 }}"></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="dynamic-actions"><button type="button" data-add-row>Rij toevoegen</button></div>
+  <button type="submit">Regels opslaan</button>
+</form>
+{% endif %}
+{% if section in ['all', 'overview'] %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Bieren</strong><p class="muted">Biernamen, Plato en brouwrendement.</p><a href="/basislijsten?section=bieren">Bieren beheren</a></div>
+  <div class="card"><strong>Versies</strong><p class="muted">Nieuwe basislijstversie aanmaken.</p><a href="/basislijsten?section=versions">Versie aanmaken</a></div>
+  <div class="card"><strong>Receptuur</strong><p class="muted">Grondstoffen en hoeveelheden toevoegen.</p><a href="/basislijsten?section=receptuur">Regels toevoegen</a></div>
+  <div class="card"><strong>Importeren</strong><p class="muted">Brewfather PDF of API-recepten importeren.</p><a href="/basislijsten?section=import">Importeren</a></div>
+</div>
+{% endif %}
+<h2>Bestaande basislijsten</h2>
+{% for row in version_rows %}
+<section>
+  <h3>{{ row.beer.name }} — versie {{ row.version.version_number }} ({{ row.version.status }})</h3>
+  {% if row.version.brewfather_warning %}
+  <div class="error">
+    <strong>Brewfather-waarschuwing:</strong>
+    <ul>{% for warning in row.version.brewfather_warning %}<li>{{ warning.message }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  {% if row.version.brewfather_checked_at %}<p class="muted">Laatste Brewfather-controle: {{ row.version.brewfather_checked_at }}</p>{% endif %}
+  <p>Van kracht vanaf {{ row.version.effective_from }}{% if row.version.effective_to %} tot {{ row.version.effective_to }}{% endif %}{% if row.version.document_reference %} · {{ row.version.document_reference }}{% endif %} · <a href="/reports/basislijst?version_id={{ row.version.id }}">Rapport</a></p>
+  <form method="post" action="/ui/basislijst-versions/{{ row.version.id }}/status" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Status
+      <select name="status">
+        <option value="DRAFT" {% if row.version.status == 'DRAFT' %}selected{% endif %}>Concept</option>
+        <option value="ACTIVE" {% if row.version.status == 'ACTIVE' %}selected{% endif %}>Actief</option>
+        <option value="APPROVED" {% if row.version.status == 'APPROVED' %}selected{% endif %}>Goedgekeurd</option>
+        <option value="INACTIVE" {% if row.version.status == 'INACTIVE' %}selected{% endif %}>Inactief</option>
+      </select>
+    </label>
+    <button type="submit">Status opslaan</button>
+  </form>
+  <p class="muted">Bij Actief of Goedgekeurd wordt de vorige actieve versie van dezelfde biernaam automatisch inactief.</p>
+  <table>
+    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th><th>Accijns</th></tr></thead>
+    <tbody>{% for line in row.lines %}<tr><td>{{ line.ingredient.name if line.ingredient else line.line.ingredient_id }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Ja' if line.line.post_fermentation else 'Nee' }}</td><td>{{ 'Ja' if line.ingredient and line.ingredient.fermentable else 'Nee' }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% else %}
+<p>Nog geen basislijsten. Maak eerst een biernaam en een basislijstversie aan.</p>
+{% endfor %}
+{% endif %}
+{% endblock %}

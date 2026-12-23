@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Leveringen · Brouwerij Stock{% endblock %}
+{% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Leveringen secties">
+  <a href="/shipments?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/shipments?section=customers" {% if section == 'customers' %}class="active" aria-current="page"{% endif %}>Klanten</a>
+  <a href="/shipments?section=shipments" {% if section == 'shipments' %}class="active" aria-current="page"{% endif %}>Levering registreren</a>
+</nav>
+<h1>Klanten en leveringen</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if section in ['all', 'customers'] %}
+<form method="post" action="/ui/customers">
+  <h2>Klant toevoegen</h2>
+  <label>Naam <input name="name" required></label>
+  <label>Adres <input name="address"></label>
+  <button type="submit">Klant opslaan</button>
+</form>
+{% endif %}
+{% if section in ['all', 'shipments'] %}
+<form method="post" action="/ui/shipments">
+  <h2>Levering registreren</h2>
+  <label>Klant
+    <select name="customer_id" required>{% for customer in customers %}<option value="{{ customer.id }}">{{ customer.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Datum <input name="shipment_date" type="date" required></label>
+  <label>Referentie <input name="reference"></label>
+  <label>Eindproductlot
+    <select name="finished_good_lot_id" required>{% for lot in finished_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }}</option>{% endfor %}</select>
+  </label>
+  <label>Aantal <input name="quantity" type="number" min="1" required></label>
+  <button type="submit">Levering opslaan</button>
+</form>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Klanten</strong><p class="muted">Klantgegevens beheren.</p><a href="/shipments?section=customers">Klanten beheren</a></div>
+  <div class="card"><strong>Levering registreren</strong><p class="muted">Een eindproductlot aan een klant leveren.</p><a href="/shipments?section=shipments">Levering registreren</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview', 'shipments'] %}
+<h2>Leveringen</h2>
+{% for row in shipment_rows %}
+<h3>Levering #{{ row.shipment.id }} — {{ row.customer.name if row.customer else '' }}</h3>
+<p>{{ row.shipment.shipment_date }} {{ row.shipment.reference or '' }}</p>
+<table>
+  <thead><tr><th>Eindproductlot ID</th><th>Aantal</th><th>Eenheid</th></tr></thead>
+  <tbody>{% for line in row.lines %}<tr><td>{{ line.finished_good_lot_id }}</td><td>{{ line.quantity }}</td><td>{{ line.unit }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "vibe/**"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run Ruff
+        run: ruff check app tests alembic
+      - name: Run tests
+        run: PYTHONPATH=. pytest -p no:cacheprovider
+      - name: Verify Alembic migration
+        run: |
+          rm -f /tmp/brouwerij-ci.db
+          DATABASE_URL=sqlite:////tmp/brouwerij-ci.db alembic upgrade head

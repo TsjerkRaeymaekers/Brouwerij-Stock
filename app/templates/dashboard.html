@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Brouwerij Stock</h1>
+<p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding op één plek. Start bij de workflow die je wilt uitvoeren.</p>
+<div class="page-actions">
+  <a class="button" href="/incoming?section=upload">Document ontvangen</a>
+  <a class="button" href="/batches">Batch inplannen</a>
+</div>
+<div class="cards">
+  <div class="card">
+    <strong>Batches</strong>
+    <span class="metric">{{ batch_count }}</span>
+    <p class="muted">Brouwsels en volledige traceerbaarheid.</p>
+    <a href="/batches">Planning openen</a>
+  </div>
+  <div class="card">
+    <strong>Grondstoflots</strong>
+    <span class="metric">{{ ingredient_lot_count }}</span>
+    <p class="muted">Ontvangsten, loten en brondocumenten.</p>
+    <a href="/inventory?section=lots">Lots openen</a>
+  </div>
+  <div class="card">
+    <strong>Eindproductlots</strong>
+    <span class="metric">{{ finished_lot_count }}</span>
+    <p class="muted">Verpakkingen, uitslag en AC4-voorbereiding.</p>
+    <a href="/finished-goods?section=overview">Eindproducten openen</a>
+  </div>
+</div>
+<section>
+  <h2>Workflows</h2>
+  <div class="cards workflow-actions">
+    <div class="card">
+      <strong>1. Ontvangst en voorraad</strong>
+      <p class="muted">Document controleren, grondstoffiches en lots beheren.</p>
+      <a href="/incoming?section=overview">Ontvangst starten</a> · <a href="/inventory?section=ingredients">Grondstoffen</a>
+    </div>
+    <div class="card">
+      <strong>2. Recept en productie</strong>
+      <p class="muted">Basislijst activeren, batch plannen en WIP bijhouden.</p>
+      <a href="/basislijsten?section=overview">Basislijsten</a> · <a href="/batches">Batchplanning</a>
+    </div>
+    <div class="card">
+      <strong>3. Eindproduct en levering</strong>
+      <p class="muted">Eindproductlot aanmaken, uitslag registreren en leveringen volgen.</p>
+      <a href="/finished-goods?section=overview">Eindproducten</a> · <a href="/shipments?section=overview">Leveringen</a>
+    </div>
+    <div class="card">
+      <strong>4. Accijns en rapport</strong>
+      <p class="muted">Brouwaangifte, AC4, traceerbaarheid en rapporten.</p>
+      <a href="/reports/brouwaangifte">Brouwaangifte</a> · <a href="/reports">Rapporten</a>
+    </div>
+  </div>
+</section>
+<details class="demo-data">
+  <summary>Demogegevens</summary>
+  <p class="muted">Laad een complete set voorbeeldgegevens om de schermen uit te proberen.</p>
+  <form method="post" action="/ui/seed">
+    <button type="submit">Demogegevens laden</button>
+  </form>
+</details>
+{% endblock %}

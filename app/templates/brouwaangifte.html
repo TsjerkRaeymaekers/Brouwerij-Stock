@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Brouwaangifte · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Brouwaangifte</h1>
+<p>Stel een brouwaangifte per biersoort op. De PDF bevat de brouwerij-, entrepot- en douanegegevens, de basislijst en alle toekomstige geplande brouwsels van de geselecteerde biernaam.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<div class="page-actions">
+  <a class="button" href="/batches">Nieuwe batch inplannen</a>
+  <a href="/configuration?section=overview">Brouwerij en douanekantoor configureren</a>
+  <a href="https://financien.belgium.be/nl/douane_accijnzen/ondernemingen/accijnzen/accijnsgoederen/alcohol-en-alcoholhoudende-dranken/bier" rel="noopener">Officiële FOD-informatie</a>
+</div>
+<form method="get" action="/reports/brouwaangifte">
+  <h2>Bier selecteren</h2>
+  <label>Naam bier
+    <select name="beer_id" required>
+      <option value="">Kies een biernaam</option>
+      {% for beer in beers %}<option value="{{ beer.id }}" {% if selected_beer and selected_beer.id == beer.id %}selected{% endif %}>{{ beer.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Planning tonen</button>
+</form>
+<section>
+  <h2>Alle toekomstige geplande brouwsels</h2>
+  <p class="muted">Deze tabel wordt automatisch uit de batchplanning gevuld. Een PDF voor een bier bevat alleen de geplande batches van die biernaam.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Batch</th><th>Naam bier</th><th>Geplande datum</th><th>Volume hl</th><th>Gistvat</th><th>PDF</th></tr></thead>
+      <tbody>
+      {% for row in planned_rows %}<tr>
+        <td>{{ row.batch.batch_number }}</td>
+        <td>{{ row.beer.name if row.beer else row.batch.beer_id }}</td>
+        <td>{{ row.batch.production_date }}</td>
+        <td>{{ row.batch.planned_volume_hl }}</td>
+        <td>{{ row.fermenter.name if row.fermenter else row.batch.fermenter_id }}</td>
+        <td>{% if row.beer %}<a href="/reports/brouwaangifte/pdf?beer_id={{ row.beer.id }}">Download</a>{% else %}—{% endif %}</td>
+      </tr>{% else %}<tr><td colspan="6">Nog geen toekomstige batches gepland.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% if declaration %}
+<section>
+  <h2>{{ declaration.beer.name }} — concept brouwaangifte</h2>
+  <p>Aangiftenummer: <strong>{{ declaration.declaration_number }}</strong></p>
+  {% if not declaration.configuration_complete %}<p class="error">De configuratie is nog niet volledig. Vul de gegevens op de configuratiepagina aan vóór indiening.</p>{% else %}<p class="message">Brouwerij-, entrepot- en douanegegevens zijn ingevuld.</p>{% endif %}
+  <div class="page-actions">
+    <a class="button" href="/reports/brouwaangifte/pdf?beer_id={{ declaration.beer.id }}{% if declaration.selected_batch %}&batch_id={{ declaration.selected_batch.id }}{% endif %}">Download brouwaangifte (PDF)</a>
+    <button type="button" onclick="window.print()">Afdrukken</button>
+  </div>
+  <h3>Brouwerij en entrepot</h3>
+  <table><tbody>
+    <tr><th>Brouwerij</th><td>{{ declaration.brewery.name if declaration.brewery else '—' }}</td></tr>
+    <tr><th>Ondernemingsnummer</th><td>{{ declaration.brewery.enterprise_number if declaration.brewery and declaration.brewery.enterprise_number else '—' }}</td></tr>
+    <tr><th>Adres</th><td>{{ declaration.brewery.address if declaration.brewery and declaration.brewery.address else '—' }}</td></tr>
+    <tr><th>Entrepotnummer</th><td>{{ declaration.warehouse.permit_number if declaration.warehouse else '—' }}</td></tr>
+    <tr><th>Douanekantoor</th><td>{{ declaration.customs_office.name if declaration.customs_office else '—' }}</td></tr>
+    <tr><th>Adres douanekantoor</th><td>{{ declaration.customs_office.address if declaration.customs_office else '—' }}</td></tr>
+  </tbody></table>
+  <h3>Basislijst {{ declaration.version.version_number }}</h3>
+  <p><strong>Graden Plato:</strong> {{ declaration.plato if declaration.plato is not none else 'ONTBREEKT' }} · <strong>Brouwrendement:</strong> {{ declaration.beer.brewing_yield or '—' }}</p>
+  {% if declaration.plato_missing %}<p class="error">Plato ontbreekt bij deze biernaam. Vul de graden Plato in via <a href="/basislijsten?section=bieren">Basislijsten</a> vóór indiening.</p>{% endif %}
+  <table><thead><tr><th>Grondstof</th><th>Categorie</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Vergistbaar</th></tr></thead><tbody>
+  {% for row in declaration.lines %}<tr><td>{{ row.ingredient.name if row.ingredient else row.line.ingredient_id }}</td><td>{{ row.ingredient.category if row.ingredient else '—' }}</td><td>{{ row.line.quantity_per_hl }}</td><td>{{ row.line.unit }}</td><td>{{ 'Ja' if row.ingredient and row.ingredient.fermentable else 'Nee' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
+<section>
+  <h2>Geregistreerde aangiften</h2>
+  <table><thead><tr><th>Aangiftenummer</th><th>Batch</th><th>Naam bier</th><th>Status</th><th>Ingediend</th><th>Document</th></tr></thead><tbody>
+  {% for row in declaration_rows %}<tr>
+    <td>{{ row.declaration.declaration_number }}</td>
+    <td>{{ row.batch.batch_number if row.batch else row.declaration.batch_id }}</td>
+    <td>{{ row.batch.beer.name if row.batch and row.batch.beer else '—' }}</td>
+    <td>{{ row.declaration.status }}</td>
+    <td>{{ row.declaration.submitted_at or '—' }}</td>
+    <td>{% if row.batch and row.batch.beer %}<a href="/reports/brouwaangifte/pdf?beer_id={{ row.batch.beer_id }}&batch_id={{ row.batch.id }}">PDF</a>{% else %}—{% endif %}</td>
+  </tr>{% else %}<tr><td colspan="6">Nog geen aangiften.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endblock %}

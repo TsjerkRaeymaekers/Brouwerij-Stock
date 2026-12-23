@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Verliezen · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Verliezen</h1>
+<p>Overzicht van WIP-verliezen met de melding aan de bevoegde autoriteit waar die is geregistreerd.</p>
+<div class="page-actions">
+  <a class="button" href="/fermenters?section=wip">Verlies registreren</a>
+  <button type="button" onclick="window.print()">Afdrukken</button>
+</div>
+<section>
+  <h2>Verliezenregistratie</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Gemeld op</th><th>Batch</th><th>Gistvat</th><th>Hoeveelheid</th><th>Eenheid</th><th>Reden</th><th>Gemeld door</th><th>Autoriteit gemeld</th><th>Referentie</th></tr></thead>
+      <tbody>
+      {% for row in loss_rows %}<tr>
+        <td>{{ row.loss.reported_at }}</td>
+        <td>{{ row.batch.batch_number if row.batch else (row.loss.batch_id or '—') }}</td>
+        <td>{{ row.fermenter.name if row.fermenter else (row.loss.fermenter_id or '—') }}</td>
+        <td>{{ row.loss.quantity }}</td>
+        <td>{{ row.loss.unit }}</td>
+        <td>{{ row.loss.reason }}</td>
+        <td>{{ row.loss.reported_by }}</td>
+        <td>{{ row.loss.authority_notified_at or 'Nog niet gemeld' }}</td>
+        <td>{{ row.loss.authority_reference or '—' }}</td>
+      </tr>{% else %}<tr><td colspan="9">Nog geen verliezen geregistreerd.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

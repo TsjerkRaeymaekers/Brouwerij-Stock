@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Brouwerij Stock{% endblock %}</title>
+  <link rel="stylesheet" href="/static/styles.css?v=workflow-5">
+  <script src="/static/app.js?v=workflow-5" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">BS</span>
+      <span>Brouwerij Stock</span>
+    </a>
+    <button class="sidebar-toggle" type="button" data-sidebar-toggle aria-expanded="false" aria-controls="sidebar">Menu</button>
+  </div>
+</header>
+<div class="app-shell">
+  {% set path = request.url.path %}
+  {% set section = request.query_params.get('section', 'all') %}
+  {% macro nav_item(href, label, current=false) %}
+  <a href="{{ href }}"{% if current %} class="active" aria-current="page"{% endif %}>{{ label }}</a>
+  {% endmacro %}
+  <aside class="sidebar" id="sidebar">
+    <nav class="sidebar-nav" aria-label="Hoofdnavigatie">
+      <p class="sidebar-title">Workflow</p>
+      {{ nav_item('/', 'Dashboard', path == '/') }}
+      <details class="menu-group sidebar-group" {% if path.startswith('/incoming') or path.startswith('/inventory') %}open{% endif %}>
+        <summary><span class="menu-group-title">Voorraad &amp; ontvangst</span></summary>
+        <div class="sidebar-links">
+          {{ nav_item('/incoming?section=overview', 'Ontvangst overzicht', path == '/incoming' and section in ['all', 'overview']) }}
+          {{ nav_item('/incoming?section=upload', 'Document uploaden', path == '/incoming' and section == 'upload') }}
+          {{ nav_item('/incoming?section=import', 'CSV/Excel importeren', path == '/incoming' and section == 'import') }}
+          {{ nav_item('/inventory?section=overview', 'Grondstoffen overzicht', path == '/inventory' and section in ['all', 'overview']) }}
+          {{ nav_item('/inventory?section=ingredients', 'Grondstof fiches', path == '/inventory' and section == 'ingredients') }}
+          {{ nav_item('/inventory?section=aliases', 'Aliassen', path == '/inventory' and section == 'aliases') }}
+          {{ nav_item('/inventory?section=lots', 'Lots en voorraad', path == '/inventory' and section == 'lots') }}
+        </div>
+      </details>
+      <details class="menu-group sidebar-group" {% if path.startswith('/basislijsten') or path == '/batches' or path.startswith('/fermenters') %}open{% endif %}>
+        <summary><span class="menu-group-title">Productie</span></summary>
+        <div class="sidebar-links">
+          {{ nav_item('/basislijsten?section=overview', 'Basislijsten overzicht', path == '/basislijsten' and section in ['all', 'overview']) }}
+          {{ nav_item('/basislijsten?section=bieren', 'Bieren', path == '/basislijsten' and section == 'bieren') }}
+          {{ nav_item('/basislijsten?section=versions', 'Versies aanmaken', path == '/basislijsten' and section == 'versions') }}
+          {{ nav_item('/basislijsten?section=receptuur', 'Receptuurregels', path == '/basislijsten' and section == 'receptuur') }}
+          {{ nav_item('/basislijsten?section=import', 'Brewfather importeren', path == '/basislijsten' and section == 'import') }}
+          {{ nav_item('/batches', 'Batchplanning', path == '/batches') }}
+          {{ nav_item('/fermenters?section=overview', 'Gistvaten overzicht', path == '/fermenters' and section in ['all', 'overview']) }}
+          {{ nav_item('/fermenters?section=wip', 'WIP acties', path == '/fermenters' and section == 'wip') }}
+        </div>
+      </details>
+      <details class="menu-group sidebar-group" {% if path.startswith('/finished-goods') or path.startswith('/shipments') %}open{% endif %}>
+        <summary><span class="menu-group-title">Eindproduct &amp; levering</span></summary>
+        <div class="sidebar-links">
+          {{ nav_item('/finished-goods?section=overview', 'Eindproducten overzicht', path == '/finished-goods' and section in ['all', 'overview']) }}
+          {{ nav_item('/finished-goods?section=lots', 'Eindproductlot aanmaken', path == '/finished-goods' and section == 'lots') }}
+          {{ nav_item('/finished-goods?section=releases', 'Uitslag en AC4', path == '/finished-goods' and section == 'releases') }}
+          {{ nav_item('/shipments?section=customers', 'Klanten', path == '/shipments' and section == 'customers') }}
+          {{ nav_item('/shipments?section=shipments', 'Levering registreren', path == '/shipments' and section == 'shipments') }}
+        </div>
+      </details>
+      <details class="menu-group sidebar-group" {% if path.startswith('/reports') or path == '/traceability' %}open{% endif %}>
+        <summary><span class="menu-group-title">Accijns &amp; rapport</span></summary>
+        <div class="sidebar-links">
+          {{ nav_item('/reports/brouwaangifte', 'Brouwaangifte', path == '/reports/brouwaangifte') }}
+          {{ nav_item('/reports/ac4', 'AC4', path == '/reports/ac4') }}
+          {{ nav_item('/reports', 'Rapporten', path == '/reports') }}
+          {{ nav_item('/reports/basis-lijsten/pdf', 'Basislijsten PDF', path == '/reports/basis-lijsten/pdf') }}
+          {{ nav_item('/reports/all', 'Alle rapporten', path == '/reports/all') }}
+          {{ nav_item('/traceability', 'Traceerbaarheid', path == '/traceability') }}
+        </div>
+      </details>
+      <details class="menu-group sidebar-group" {% if path == '/configuration' or path == '/settings' or path == '/docs' %}open{% endif %}>
+        <summary><span class="menu-group-title">Beheer</span></summary>
+        <div class="sidebar-links">
+          {{ nav_item('/configuration?section=overview', 'Beheer overzicht', path == '/configuration' and section in ['all', 'overview']) }}
+          {{ nav_item('/configuration?section=brewery', 'Brouwerijgegevens', path == '/configuration' and section == 'brewery') }}
+          {{ nav_item('/configuration?section=entrepot', 'Entrepot en douane', path == '/configuration' and section == 'entrepot') }}
+          {{ nav_item('/configuration?section=excise', 'Tarieven en verpakkingen', path == '/configuration' and section == 'excise') }}
+          {{ nav_item('/configuration?section=integrations', 'Brewfather API', path == '/configuration' and section == 'integrations') }}
+          {{ nav_item('/settings', 'Instellingen', path == '/settings') }}
+          {{ nav_item('/docs', 'API-documentatie', path == '/docs') }}
+        </div>
+      </details>
+    </nav>
+  </aside>
+  <main class="main-content">{% block content %}{% endblock %}</main>
+</div>
+</body>
+</html>

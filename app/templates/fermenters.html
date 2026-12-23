@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Gistvaten · Brouwerij Stock{% endblock %}
+{% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Gistvaten secties">
+  <a href="/fermenters?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/fermenters?section=fermenters" {% if section == 'fermenters' %}class="active" aria-current="page"{% endif %}>Gistvat toevoegen</a>
+  <a href="/fermenters?section=wip" {% if section == 'wip' %}class="active" aria-current="page"{% endif %}>WIP acties</a>
+</nav>
+<h1>Gistvaten en WIP</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if section in ['all', 'fermenters'] %}
+<form method="post" action="/ui/fermenters">
+  <h2>Gistvat toevoegen</h2>
+  <label>Belastingentrepot
+    <select name="tax_warehouse_id" required>
+      {% for warehouse in warehouses %}<option value="{{ warehouse.id }}">{{ warehouse.permit_number }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Naam <input name="name" required></label>
+  <label>Capaciteit (l) <input name="capacity_l" type="number" step="0.001" required></label>
+  <label>Headspace (%) <input name="headspace_percent" type="number" step="0.1" value="30"></label>
+  <label>Serienummer <input name="serial_number"></label>
+  <button type="submit">Gistvat opslaan</button>
+</form>
+{% endif %}
+{% if section in ['all', 'overview', 'fermenters'] %}
+<h2>Huidige volumes</h2>
+<table>
+  <thead><tr><th>Gistvat</th><th>Volume (l)</th><th>Capaciteit (l)</th></tr></thead>
+  <tbody>
+  {% for row in fermenter_rows %}<tr><td>{{ row.fermenter.name }}</td><td>{{ row.volume }}</td><td>{{ row.fermenter.capacity_l }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if section in ['all', 'wip'] %}
+<form method="post" action="/ui/transfers">
+  <h2>Verplaatsing registreren</h2>
+  <label>Batch
+    <select name="batch_id" required>
+      {% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Type
+    <select name="type" required><option value="fill">fill</option><option value="transfer">transfer</option><option value="drain">drain</option></select>
+  </label>
+  <label>Van gistvat
+    <select name="from_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Naar gistvat
+    <select name="to_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Volume (l) <input name="volume_l" type="number" step="0.001" required></label>
+  <button type="submit">Verplaatsing opslaan</button>
+</form>
+<form method="post" action="/ui/wip-loss">
+  <h2>WIP-verlies registreren</h2>
+  <label>Batch
+    <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}</select>
+  </label>
+  <label>Gistvat
+    <select name="fermenter_id" required>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Verlies (l) <input name="quantity_l" type="number" step="0.001" required></label>
+  <label>Reden <input name="reason" required></label>
+  <label>Gemeld door <input name="reported_by" required></label>
+  <button type="submit">Verlies opslaan</button>
+</form>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Gistvat toevoegen</strong><p class="muted">Capaciteit en entrepot koppelen.</p><a href="/fermenters?section=fermenters">Gistvat toevoegen</a></div>
+  <div class="card"><strong>WIP acties</strong><p class="muted">Verplaatsingen en verliezen registreren.</p><a href="/fermenters?section=wip">WIP acties openen</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview', 'wip'] %}
+<h2>Verplaatsingen</h2>
+<table>
+  <thead><tr><th>Batch</th><th>Type</th><th>Van</th><th>Naar</th><th>Volume (l)</th><th>Datum</th></tr></thead>
+  <tbody>
+  {% for transfer in transfers %}<tr><td>{{ transfer.batch_id }}</td><td>{{ transfer.type }}</td><td>{{ transfer.from_fermenter_id or '' }}</td><td>{{ transfer.to_fermenter_id or '' }}</td><td>{{ transfer.volume_l }}</td><td>{{ transfer.occurred_at }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

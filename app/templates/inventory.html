@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Grondstoffen · Brouwerij Stock{% endblock %}
+{% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Grondstoffen secties">
+  <a href="/inventory?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/inventory?section=ingredients" {% if section == 'ingredients' %}class="active" aria-current="page"{% endif %}>Fiches</a>
+  <a href="/inventory?section=receipts" {% if section == 'receipts' %}class="active" aria-current="page"{% endif %}>Ontvangst</a>
+  <a href="/inventory?section=aliases" {% if section == 'aliases' %}class="active" aria-current="page"{% endif %}>Aliassen</a>
+  <a href="/inventory?section=lots" {% if section == 'lots' %}class="active" aria-current="page"{% endif %}>Lots</a>
+</nav>
+<h1>Grondstoffen en lots</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if section in ['all', 'ingredients'] %}
+<form method="post" action="/ui/ingredients">
+  <h2>Ingrediënt toevoegen</h2>
+  <label>Naam <input name="name" required></label>
+  <label>Categorie <input name="category" required></label>
+  <label>Eenheid <input name="unit" required></label>
+  <label>Minimale voorraad <input name="min_stock" type="number" step="0.000001" value="0"></label>
+  <label><input name="fermentable" type="checkbox" value="true"> Vergistbaar / telt mee voor accijns</label>
+  <button type="submit">Ingrediënt opslaan</button>
+</form>
+{% endif %}
+{% if section in ['all', 'receipts'] %}
+<form method="post" action="/ui/ingredient-lots">
+  <h2>Grondstoflot ontvangst registreren</h2>
+  <label>Ingrediënt
+    <select name="ingredient_id" required>
+      {% for ingredient in ingredients %}<option value="{{ ingredient.id }}">{{ ingredient.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Lotnummer <input name="lot_code" required></label>
+  <label>Hoeveelheid <input name="quantity" type="number" step="0.000001" required></label>
+  <label>Eenheid <input name="unit" required></label>
+  <label>Houdbaarheidsdatum <input name="expiry_date" type="date"></label>
+  <button type="submit">Ontvangst registreren</button>
+</form>
+{% endif %}
+{% if section in ['all', 'ingredients'] %}
+<h2>Grondstof fiches</h2>
+<p class="muted">Alleen grondstoffen die als vergistbaar zijn gemarkeerd, verschijnen in het accijnsrapport. Pas de details rechtstreeks in een rij aan en klik op Opslaan.</p>
+<form method="get" action="/inventory" class="page-actions">
+  <input type="hidden" name="section" value="ingredients">
+  <label>Zoeken
+    <input type="search" name="q" value="{{ query }}" placeholder="Naam, categorie of eenheid">
+  </label>
+  <button type="submit">Zoeken</button>
+  {% if query %}<a href="{{ pagination.clear_url }}">Wis zoekfilter</a>{% endif %}
+</form>
+<p class="muted">{{ pagination.total }} resultaat{{ '' if pagination.total == 1 else 'en' }} · pagina {{ pagination.page }} van {{ pagination.pages }}</p>
+<div class="table-scroll">
+<table class="form-table ingredient-list">
+  <thead><tr><th>Grondstof</th><th>Categorie</th><th>Eenheid</th><th>Min. voorraad</th><th>Vergistbaar / accijns</th><th>Actie</th></tr></thead>
+  <tbody>
+  {% for ingredient in ingredient_rows %}
+  <tr>
+    <td data-label="Grondstof"><input name="name" value="{{ ingredient.name }}" required form="ingredient-{{ ingredient.id }}" aria-label="Naam {{ ingredient.name }}"></td>
+    <td data-label="Categorie"><input name="category" value="{{ ingredient.category }}" required form="ingredient-{{ ingredient.id }}" aria-label="Categorie {{ ingredient.name }}"></td>
+    <td data-label="Eenheid"><input name="unit" value="{{ ingredient.unit }}" required form="ingredient-{{ ingredient.id }}" aria-label="Eenheid {{ ingredient.name }}"></td>
+    <td data-label="Min. voorraad"><input name="min_stock" type="number" min="0" step="0.000001" value="{{ ingredient.min_stock }}" form="ingredient-{{ ingredient.id }}" aria-label="Minimale voorraad {{ ingredient.name }}"></td>
+    <td data-label="Vergistbaar / accijns">
+      <label>
+        <input type="checkbox" name="fermentable" value="true" form="ingredient-{{ ingredient.id }}" aria-label="Vergistbaar / accijns {{ ingredient.name }}" {% if ingredient.fermentable %}checked{% endif %}>
+        <span>{{ 'Ja' if ingredient.fermentable else 'Nee' }}</span>
+      </label>
+    </td>
+    <td data-label="Actie">
+      <form id="ingredient-{{ ingredient.id }}" method="post" action="/ui/ingredients/{{ ingredient.id }}/details" class="inline-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="q" value="{{ query }}">
+        <input type="hidden" name="page" value="{{ pagination.page }}">
+        <button type="submit" aria-label="Details {{ ingredient.name }} opslaan">Opslaan</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">Geen grondstoffiches gevonden.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if pagination.pages > 1 %}
+<nav class="page-actions" aria-label="Paginering grondstoffiches">
+  {% if pagination.previous_url %}<a class="button" href="{{ pagination.previous_url }}">← Vorige</a>{% endif %}
+  {% if pagination.next_url %}<a class="button" href="{{ pagination.next_url }}">Volgende →</a>{% endif %}
+</nav>
+{% endif %}
+{% endif %}
+{% if section in ['all', 'aliases'] %}
+<section>
+  <h2>Canonieke grondstoffen en aliassen</h2>
+  <p class="muted">Koppel leveranciersnamen zoals ‘Pilsen MD’ of ‘Chateau Pilsen’ aan één canonieke grondstof, bijvoorbeeld ‘Pilsmout’.</p>
+  <div class="cards">
+    <form method="post" action="/ui/ingredients/alias">
+      <h3>Alias handmatig toevoegen</h3>
+      <input type="hidden" name="source" value="MANUAL">
+      <label>Canonieke grondstof
+        <select name="ingredient_id" required>{% for ingredient in ingredients %}<option value="{{ ingredient.id }}">{{ ingredient.name }}</option>{% endfor %}</select>
+      </label>
+      <label>Naam op bon <input name="alias_name" required></label>
+      <label>Leverancier
+        <select name="supplier_id"><option value="">Alle leveranciers</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
+      </label>
+      <button type="submit">Alias opslaan</button>
+    </form>
+    <form method="post" action="/ui/ingredients/map-suggest">
+      <h3>AI-aliasvoorstel</h3>
+      <label>Naam op bon <input name="alias_name" required></label>
+      <label>Leverancier
+        <select name="supplier_id"><option value="">Onbekend</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
+      </label>
+      <button type="submit">Voorstel opvragen</button>
+    </form>
+  </div>
+  {% if not ai_configured %}<p class="message">Voor AI-voorstellen moet <code>MISTRAL_API_KEY</code> zijn ingesteld. Handmatig aliassen toevoegen blijft mogelijk.</p>{% endif %}
+  {% if alias_rows %}
+  <table>
+    <thead><tr><th>Canonieke grondstof</th><th>Alias</th><th>Leverancier</th><th>Bron</th></tr></thead>
+    <tbody>{% for row in alias_rows %}<tr><td>{{ row.ingredient.name if row.ingredient else row.alias.ingredient_id }}</td><td>{{ row.alias.alias_name }}</td><td>{{ row.supplier.name if row.supplier else 'Alle leveranciers' }}</td><td>{{ row.alias.source }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p>Nog geen aliassen geregistreerd.</p>{% endif %}
+</section>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Fiches</strong><p class="muted">Grondstoffen toevoegen, details bewerken en vergistbaarheid instellen.</p><a href="/inventory?section=ingredients">Fiches beheren</a></div>
+  <div class="card"><strong>Ontvangst</strong><p class="muted">Een grondstoflot registreren.</p><a href="/inventory?section=receipts">Ontvangst registreren</a></div>
+  <div class="card"><strong>Aliassen</strong><p class="muted">Leveranciersnamen gekoppeld houden.</p><a href="/inventory?section=aliases">Aliassen beheren</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview', 'lots'] %}
+<h2>Lots en voorraad</h2>
+<table>
+  <thead><tr><th>Lot</th><th>Ingrediënt</th><th>Saldo</th><th>Eenheid</th><th>Houdbaarheid</th><th>Bron document</th></tr></thead>
+  <tbody>
+  {% for row in lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.ingredient.name if row.ingredient else '' }}</td><td>{{ row.balance }}</td><td>{{ row.unit }}</td><td>{{ row.lot.expiry_date or '' }}</td><td>{% if row.lot.incoming_document_id %}<a href="/incoming/{{ row.lot.incoming_document_id }}">Document {{ row.lot.incoming_document_id }}</a>{% else %}—{% endif %}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

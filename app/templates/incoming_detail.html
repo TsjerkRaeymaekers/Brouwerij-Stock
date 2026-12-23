@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Document {{ document.id }} · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Inkomend document {{ document.id }}</h1>
+<p><a href="/incoming?section=overview">← Terug naar inkomende grondstoffen</a></p>
+{% if message %}<p class="message">{{ message }}</p>{% endif %}
+{% if document.error_message %}<p class="error">{{ document.error_message }}</p>{% endif %}
+<table>
+  <tbody>
+    <tr><th>Bestand</th><td>{{ document.file_name }}</td></tr>
+    <tr><th>Type</th><td>{{ document.document_type }}</td></tr>
+    <tr><th>Leverancier</th><td>{{ supplier.name if supplier else '—' }}</td></tr>
+    <tr><th>Leveringsbon</th><td>{{ document.delivery_note_number or '—' }}</td></tr>
+    <tr><th>Status</th><td>{{ document.status }}</td></tr>
+    <tr><th>Uploaddatum</th><td>{{ document.created_at }}</td></tr>
+  </tbody>
+</table>
+<h2>Geëxtraheerde regels</h2>
+{% if items %}
+<table>
+  <thead><tr><th>Grondstof</th><th>Categorie</th><th>Lot</th><th>Hoeveelheid</th><th>Eenheid</th><th>Houdbaar tot</th><th>Leverancier</th><th>Leveringsbon</th></tr></thead>
+  <tbody>
+  {% for row in items %}<tr><td>{{ row.ingredient }}</td><td>{{ row.category }}</td><td>{{ row.lot_code }}</td><td>{{ row.quantity }}</td><td>{{ row.unit }}</td><td>{{ row.expiry_date or '—' }}</td><td>{{ row.supplier or '—' }}</td><td>{{ row.delivery_note or '—' }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Geen geëxtraheerde regels. Upload een Excel- of CSV-bestand via de incoming-pagina of probeer AI-extractie opnieuw.</p>
+{% endif %}
+{% if receipts %}
+<h2>Gekoppelde ontvangsten</h2>
+<table>
+  <thead><tr><th>Receipt</th><th>Lot</th><th>Datum</th><th>Hoeveelheid</th><th>Eenheid</th></tr></thead>
+  <tbody>{% for receipt in receipts %}<tr><td>{{ receipt.id }}</td><td>{{ receipt.ingredient_lot_id }}</td><td>{{ receipt.received_at }}</td><td>{{ receipt.quantity }}</td><td>{{ receipt.unit }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+{% if document.status == 'REVIEW' and items %}
+<form method="post" action="/ui/incoming/{{ document.id }}/import">
+  <p>Controleer bovenstaande regels. Bij importeren worden nieuwe loten aangemaakt of bestaande loten aangevuld met een receipt en voorraadbeweging.</p>
+  <button type="submit">Regels importeren in voorraad</button>
+</form>
+{% endif %}
+{% if document.status == 'IMPORTED' %}<p class="message">Dit document is al verwerkt en gekoppeld aan de voorraad.</p>{% endif %}
+{% endblock %}

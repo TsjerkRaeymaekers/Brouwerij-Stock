@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Alle accijnsrapporten · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Alle accijnsrapporten</h1>
+<p>Geconsolideerd overzicht voor de Belgische accijnsadministratie. Gebruik de aparte rapporten voor de officiële formulierindeling.</p>
+<div class="page-actions">
+  <a href="/reports">Rapportcatalogus</a>
+  <a href="/reports/brouwaangifte">Brouwaangifte pagina</a>
+  <a href="/reports/basis-lijsten/pdf">Download alle basislijstversies (PDF)</a>
+  <a href="/reports/verliezen">Verliezen pagina</a>
+  <button type="button" onclick="window.print()">Afdrukken</button>
+</div>
+<section>
+  <h2>1. Brouwerij- en kleinebrouwerijgegevens</h2>
+  <table><thead><tr><th>Naam</th><th>Ondernemingsnummer</th><th>Adres</th><th>Jaarproductie (hl)</th><th>Kleine onafhankelijke brouwerij</th></tr></thead><tbody>
+  {% for brewery in breweries %}<tr><td>{{ brewery.name }}</td><td>{{ brewery.enterprise_number or '—' }}</td><td>{{ brewery.address or '—' }}</td><td>{{ brewery.annual_production_hl }}</td><td>{{ 'Ja' if brewery.independent_small_brewery else 'Nee' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>2. Accijnsbasislijsten / vergistbare grondstoffen</h2>
+  <p class="muted">Alleen vergistbare ingrediënten; de volledige receptuur staat in Basislijsten.</p>
+  {% for row in version_rows %}
+  <h3>{{ row.beer.name }} — {{ row.version.version_number }} ({{ row.version.status }})</h3>
+  <p>Graden Plato: {{ row.beer.plato or '—' }} · Van kracht vanaf {{ row.version.effective_from }}</p>
+  <table><thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Aard / na gisting</th></tr></thead><tbody>
+  {% for line in row.excise_lines %}<tr><td>{{ line.ingredient.name }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Toevoeging na gisting' if line.line.post_fermentation else 'Vergistbare grondstof' }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p>Geen basislijsten geregistreerd.</p>{% endfor %}
+</section>
+<section id="brouwaangifte">
+  <h2>3. Brouwaangifte</h2>
+  <table><thead><tr><th>Aangiftenummer</th><th>Batch</th><th>Status</th><th>Ingediend</th><th>Document</th></tr></thead><tbody>
+  {% for declaration in brew_declarations %}<tr><td>{{ declaration.declaration_number }}</td><td>{{ declaration.batch_id }}</td><td>{{ declaration.status }}</td><td>{{ declaration.submitted_at or '—' }}</td><td>{{ declaration.document_reference or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+  <h3>Batches</h3>
+  <table><thead><tr><th>Batchnummer</th><th>Naam bier</th><th>Productiedatum</th><th>Gepland volume (hl)</th><th>Definitief Plato</th><th>Status</th></tr></thead><tbody>
+  {% for batch in batches %}<tr><td>{{ batch.batch_number }}</td><td>{{ batch.beer.name if batch.beer else batch.beer_id }}</td><td>{{ batch.production_date }}</td><td>{{ batch.planned_volume_hl }}</td><td>{{ batch.final_plato or '—' }}</td><td>{{ batch.status }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>4. Voorraadfiche grondstoffen</h2>
+  <table><thead><tr><th>Lot</th><th>Grondstof</th><th>Leverancier</th><th>Houdbaar tot</th><th>Bron document</th><th>Status</th></tr></thead><tbody>
+  {% for lot in lots %}<tr><td>{{ lot.lot_code }}</td><td>{{ lot.ingredient_id }}</td><td>{{ lot.supplier_id or '—' }}</td><td>{{ lot.expiry_date or '—' }}</td><td>{{ lot.incoming_document_id or '—' }}</td><td>{{ lot.status }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>5. Werkregister / voorraadbewegingen</h2>
+  <table><thead><tr><th>Datum</th><th>Type</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Hoeveelheid</th><th>Eenheid</th><th>Referentie</th></tr></thead><tbody>
+  {% for movement in movements %}<tr><td>{{ movement.occurred_at }}</td><td>{{ movement.type }}</td><td>{{ movement.ingredient_lot_id or '—' }}</td><td>{{ movement.finished_good_lot_id or '—' }}</td><td>{{ movement.batch_id or '—' }}</td><td>{{ movement.quantity }}</td><td>{{ movement.unit }}</td><td>{{ movement.reference or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>6. Voorraadfiche eindproducten en uitslag tot verbruik</h2>
+  <table><thead><tr><th>Eindproductlot</th><th>Batch</th><th>Aantal</th><th>Volume per eenheid (l)</th><th>Status</th></tr></thead><tbody>
+  {% for lot in finished_lots %}<tr><td>{{ lot.lot_code }}</td><td>{{ lot.batch_id }}</td><td>{{ lot.quantity }}</td><td>{{ lot.unit_volume_l }}</td><td>{{ lot.status }}</td></tr>{% endfor %}
+  </tbody></table>
+  <table><thead><tr><th>Uitslagdatum</th><th>Eindproductlot</th><th>Aantal</th><th>Bestemming</th><th>Plato gemeten</th><th>Status</th></tr></thead><tbody>
+  {% for release in releases %}<tr><td>{{ release.release_date }}</td><td>{{ release.finished_good_lot_id }}</td><td>{{ release.quantity }}</td><td>{{ release.destination_country }}</td><td>{{ release.plato_measured }}</td><td>{{ release.status }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section id="verliezen">
+  <h2>7. Verliezen en meldingen</h2>
+  <table><thead><tr><th>Gemeld</th><th>Batch</th><th>Gistvat</th><th>Hoeveelheid</th><th>Eenheid</th><th>Reden</th><th>Gemeld door</th><th>Autoriteit</th></tr></thead><tbody>
+  {% for loss in losses %}<tr><td>{{ loss.reported_at }}</td><td>{{ loss.batch_id or '—' }}</td><td>{{ loss.fermenter_id or '—' }}</td><td>{{ loss.quantity }}</td><td>{{ loss.unit }}</td><td>{{ loss.reason }}</td><td>{{ loss.reported_by }}</td><td>{{ loss.authority_reference or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>8. AC4-aangifte en accijnsberekening</h2>
+  {% for declaration in declarations %}
+  <h3>AC4 {{ declaration.ac4_number or declaration.id }} — {{ declaration.status }}</h3>
+  <p>Totaal €{{ declaration.total_amount }} · Betaling uiterlijk {{ declaration.payment_due_date }}</p>
+  <table><thead><tr><th>Belastbare liters</th><th>Plato-categorie</th><th>hl°Plato</th><th>Tarief</th><th>Verpakkingsheffing</th><th>Totaal</th></tr></thead><tbody>
+  {% for line in declaration.lines %}<tr><td>{{ line.taxable_liters }}</td><td>{{ line.plato_category }}</td><td>{{ line.hl_plato }}</td><td>€{{ line.total_rate or '—' }}</td><td>€{{ line.packaging_amount }}</td><td>€{{ line.total_amount }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p>Geen AC4-aangiften geregistreerd.</p>{% endfor %}
+</section>
+{% endblock %}

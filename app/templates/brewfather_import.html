@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Brewfather importeren · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Brewfather PDF controleren</h1>
+<p><a href="/basislijsten?section=import">← Terug naar basislijsten</a></p>
+{% if message %}<p class="message">{{ message }}</p>{% endif %}
+{% if document.error_message %}<p class="error">{{ document.error_message }}</p>{% endif %}
+<table>
+  <tbody>
+    <tr><th>Bestand</th><td>{{ document.file_name }}</td></tr>
+    <tr><th>Status</th><td>{{ document.status }}</td></tr>
+    <tr><th>Uploaddatum</th><td>{{ document.created_at }}</td></tr>
+  </tbody>
+</table>
+{% if recipe and document.status != 'IMPORTED' %}
+<section>
+  <h2>{{ recipe.beer_name }}</h2>
+  <p>
+    <strong>Graden Plato:</strong> {{ recipe.plato if recipe.plato is not none else '—' }} ·
+    <strong>Brouwrendement:</strong> {{ recipe.brewing_yield if recipe.brewing_yield is not none else '—' }} ·
+    <strong>Bronvolume:</strong> {{ recipe.source_volume_l ~ ' l' if recipe.source_volume_l is not none else '—' }}
+  </p>
+  <p class="muted">Controleer de AI-extractie. De hoeveelheden zijn omgezet naar hectoliter voordat het recept wordt opgeslagen.</p>
+  <table>
+    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
+    <tbody>
+    {% for item in recipe.items %}<tr><td>{{ item.ingredient }}</td><td>{{ item.quantity_per_hl }}</td><td>{{ item.unit }}</td><td>{{ 'Ja' if item.post_fermentation else 'Nee' }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+<form method="post" action="/ui/brewfather/{{ document.id }}/import">
+  <label>Status van de nieuwe basislijst
+    <select name="status">
+      <option value="DRAFT">Concept — eerst controleren</option>
+      <option value="ACTIVE">Actief</option>
+      <option value="APPROVED">Goedgekeurd</option>
+    </select>
+  </label>
+  <p class="muted">Bij Actief of Goedgekeurd wordt de vorige actieve versie van dezelfde biernaam automatisch inactief.</p>
+  <button type="submit">Recept importeren als basislijst</button>
+</form>
+{% elif document.status == 'IMPORTED' %}
+<p class="message">Dit Brewfather-recept is al geïmporteerd als basislijst.</p>
+<p><a class="button" href="/basislijsten?section=overview">Naar basislijsten</a></p>
+{% else %}
+<p>Er is geen geldig recept uit deze PDF gehaald. Upload de PDF opnieuw of controleer of de export leesbare tekst bevat.</p>
+{% endif %}
+{% endblock %}

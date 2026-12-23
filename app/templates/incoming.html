@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Inkomende grondstoffen · Brouwerij Stock{% endblock %}
+{% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Ontvangst secties">
+  <a href="/incoming?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/incoming?section=upload" {% if section == 'upload' %}class="active" aria-current="page"{% endif %}>Document uploaden</a>
+  <a href="/incoming?section=import" {% if section == 'import' %}class="active" aria-current="page"{% endif %}>CSV/Excel importeren</a>
+</nav>
+<h1>Inkomende grondstoffen</h1>
+<p>Upload een leveringsbon, factuur of foto van een verpakking. Controleer de extractie voordat de voorraad wordt geboekt.</p>
+{% if message %}<p class="message">{{ message }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if not ai_configured %}<p class="message">AI-extractie is niet geconfigureerd. Zet <code>MISTRAL_API_KEY</code> in de environment om PDF’s en foto’s te laten lezen.</p>{% endif %}
+{% if section in ['all', 'upload'] %}
+<form method="post" action="/ui/incoming/upload" enctype="multipart/form-data">
+  <h2>Document uploaden</h2>
+  <label>Bestand (PDF of foto)
+    <input name="file" type="file" accept=".pdf,image/*" required>
+  </label>
+  <label>Documenttype
+    <select name="document_type">
+      <option value="DELIVERY_NOTE">Leveringsbon</option>
+      <option value="INVOICE">Factuur</option>
+      <option value="PACKAGING">Verpakking</option>
+    </select>
+  </label>
+  <label>Leverancier
+    <select name="supplier_id"><option value="">—</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
+  </label>
+  <label>Leveringsbonnummer <input name="delivery_note_number"></label>
+  <label><input name="use_ai" type="checkbox" value="true"> Laat Mistral AI het document lezen</label>
+  <button type="submit">Upload en verwerking starten</button>
+</form>
+{% endif %}
+{% if section in ['all', 'import'] %}
+<form method="post" action="/ui/incoming/import-file" enctype="multipart/form-data">
+  <h2>Excel of CSV importeren</h2>
+  <label>CSV- of Excelbestand
+    <input name="file" type="file" accept=".csv,.xlsx,.xlsm" required>
+  </label>
+  <p>Vereiste kolommen: <code>ingredient, unit, lot_code, quantity</code>. Optioneel: <code>category, expiry_date, supplier, delivery_note, received_at</code>. <a href="/incoming/template.csv">Download voorbeeld-CSV</a>.</p>
+  <button type="submit">Bestand importeren</button>
+</form>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Document uploaden</strong><p class="muted">Leveringsbon, factuur of foto controleren.</p><a href="/incoming?section=upload">Document uploaden</a></div>
+  <div class="card"><strong>CSV/Excel importeren</strong><p class="muted">Meerdere ontvangstregels in één bestand importeren.</p><a href="/incoming?section=import">Bestand importeren</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview'] %}
+<h2>Geüploade documenten</h2>
+<table>
+  <thead><tr><th>ID</th><th>Bestand</th><th>Type</th><th>Status</th><th>Datum</th><th></th></tr></thead>
+  <tbody>
+  {% for document in documents %}<tr><td>{{ document.id }}</td><td>{{ document.file_name }}</td><td>{{ document.document_type }}</td><td>{{ document.status }}</td><td>{{ document.created_at }}</td><td><a href="/incoming/{{ document.id }}">Openen</a></td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

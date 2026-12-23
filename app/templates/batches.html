@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Batchplanning · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Batchplanning</h1>
+<p>Plan een toekomstige brouwsel met de biernaam. De actieve basislijst wordt automatisch gekoppeld; er mag maar één actieve of goedgekeurde versie per bier zijn. Inplannen wijzigt nog geen voorraad en start geen productie.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<div class="page-actions">
+  <a class="button" href="/reports/brouwaangifte">Brouwaangifte en planning</a>
+  <a href="/basislijsten?section=overview">Basislijsten beheren</a>
+</div>
+<form method="post" action="/ui/batches/plan" data-batch-form>
+  <h2>Nieuwe batch inplannen</h2>
+  <label>Batchnummer <input name="batch_number" required></label>
+  <label>Naam bier
+    <select name="beer_id" required>
+      {% for beer in beers %}<option value="{{ beer.id }}">{{ beer.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Gistvat
+    <select name="fermenter_id" required>
+      {% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }} ({{ fermenter.capacity_l }} l)</option>{% endfor %}
+    </select>
+  </label>
+  <label>Gepland volume (hl) <input name="planned_volume_hl" type="number" min="0.001" step="0.001" required></label>
+  <label>Geplande productiedatum <input name="production_date" type="date" required></label>
+  <p class="muted">Wort wordt standaard 1 uur na de start ingevuld; het einde 8 uur na de start. Je kunt beide tijden zelf aanpassen.</p>
+  <label>Begin van de werken in de roerkuip (datum en uur) <input name="mash_start_at" type="datetime-local"></label>
+  <label>Bijeenbrengen van het wort (datum en uur) <input name="wort_at" type="datetime-local"></label>
+  <label>Einde van het brouwsel (datum en uur) <input name="production_end_at" type="datetime-local"></label>
+  <label>Opmerkingen <textarea name="remarks"></textarea></label>
+  <button type="submit">Batch inplannen</button>
+  <button type="submit" formaction="/ui/batches">Direct in productie starten</button>
+</form>
+<section>
+  <h2>Batches en planning</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Batch</th><th>Naam bier</th><th>Gistvat</th><th>Volume hl</th><th>Productiedatum</th><th>Status</th><th>Actie</th></tr></thead>
+      <tbody>
+      {% for batch in batches %}<tr>
+        <td>{{ batch.batch_number }}</td>
+        <td>{{ batch.beer.name if batch.beer else batch.beer_id }}</td>
+        <td>{{ fermenter_names.get(batch.fermenter_id, batch.fermenter_id) }}</td>
+        <td>{{ batch.planned_volume_hl }}</td>
+        <td>{{ batch.production_date }}</td>
+        <td>{{ batch.status }}</td>
+        <td>
+          {% if batch.status == 'PLANNED' %}
+          <form class="inline-form" method="post" action="/ui/batches/{{ batch.id }}/start">
+            <button type="submit">Start productie</button>
+          </form>
+          {% else %}—{% endif %}
+        </td>
+      </tr>{% else %}<tr><td colspan="7">Nog geen batches.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
