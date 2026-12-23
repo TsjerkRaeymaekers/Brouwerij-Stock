@@ -464,7 +464,7 @@ def create_ingredient_ui(
                 fermentable=fermentable,
             ),
         )
-        return RedirectResponse(url="/inventory", status_code=303)
+        return RedirectResponse(url="/inventory?section=ingredients", status_code=303)
     except BusinessRuleError as exc:
         return error_page("inventory.html", request, db, exc, inventory_context)
 
@@ -480,7 +480,7 @@ def update_ingredient_fermentable_ui(
         return Response("Ingredient not found", status_code=404)
     ingredient.fermentable = fermentable
     db.commit()
-    return RedirectResponse(url="/inventory", status_code=303)
+    return RedirectResponse(url="/inventory?section=ingredients", status_code=303)
 
 
 @router.post("/ui/ingredients/alias", include_in_schema=False)
@@ -502,7 +502,7 @@ def create_ingredient_alias_ui(
         )
     except BusinessRuleError as exc:
         return error_page("inventory.html", request, db, exc, inventory_context)
-    return RedirectResponse(url="/inventory", status_code=303)
+    return RedirectResponse(url="/inventory?section=aliases", status_code=303)
 
 
 @router.post("/ui/ingredients/map-suggest", include_in_schema=False)
@@ -549,7 +549,7 @@ def receive_ingredient_lot_ui(
                 expiry_date=expiry_date,
             ),
         )
-        return RedirectResponse(url="/inventory", status_code=303)
+        return RedirectResponse(url="/inventory?section=lots", status_code=303)
     except BusinessRuleError as exc:
         return error_page("inventory.html", request, db, exc, inventory_context)
 
@@ -583,7 +583,7 @@ def create_fermenter_ui(
                 serial_number=serial_number,
             ),
         )
-        return RedirectResponse(url="/fermenters", status_code=303)
+        return RedirectResponse(url="/fermenters?section=fermenters", status_code=303)
     except BusinessRuleError as exc:
         return error_page("fermenters.html", request, db, exc, fermenter_context)
 
@@ -609,7 +609,7 @@ def create_transfer_ui(
                 volume_l=volume_l,
             ),
         )
-        return RedirectResponse(url="/fermenters", status_code=303)
+        return RedirectResponse(url="/fermenters?section=wip", status_code=303)
     except BusinessRuleError as exc:
         return error_page("fermenters.html", request, db, exc, fermenter_context)
 
@@ -635,7 +635,7 @@ def create_wip_loss_ui(
                 reported_by=reported_by,
             ),
         )
-        return RedirectResponse(url="/fermenters", status_code=303)
+        return RedirectResponse(url="/fermenters?section=wip", status_code=303)
     except BusinessRuleError as exc:
         return error_page("fermenters.html", request, db, exc, fermenter_context)
 
@@ -668,7 +668,7 @@ def create_finished_good_ui(
                 recognition_reference=recognition_reference,
             ),
         )
-        return RedirectResponse(url="/finished-goods", status_code=303)
+        return RedirectResponse(url="/finished-goods?section=lots", status_code=303)
     except BusinessRuleError as exc:
         return error_page("finished_good.html", request, db, exc, finished_context)
 
@@ -692,7 +692,7 @@ def create_release_ui(
                 plato=plato,
             ),
         )
-        return RedirectResponse(url="/finished-goods", status_code=303)
+        return RedirectResponse(url="/finished-goods?section=releases", status_code=303)
     except BusinessRuleError as exc:
         return error_page("finished_good.html", request, db, exc, finished_context)
 
@@ -808,7 +808,7 @@ def shipments_page(request: Request, db: Session = Depends(get_db), error: str |
 @router.post("/ui/customers", include_in_schema=False)
 def create_customer_ui(request: Request, name: str = Form(...), address: str | None = Form(None), db: Session = Depends(get_db)):
     create_record(db, Customer, CustomerCreate(name=name, address=address))
-    return RedirectResponse(url="/shipments", status_code=303)
+    return RedirectResponse(url="/shipments?section=customers", status_code=303)
 
 
 @router.post("/ui/shipments", include_in_schema=False)
@@ -836,7 +836,7 @@ def create_shipment_ui(
                 ],
             ),
         )
-        return RedirectResponse(url="/shipments", status_code=303)
+        return RedirectResponse(url="/shipments?section=shipments", status_code=303)
     except BusinessRuleError as exc:
         return error_page("shipments.html", request, db, exc, shipments_context)
 
@@ -881,7 +881,7 @@ def save_brewfather_credentials_ui(
     except BusinessRuleError as exc:
         return error_page("configuration.html", request, db, exc, configuration_context)
     return RedirectResponse(
-        url="/configuration?message=Brewfather%20API%20is%20opgeslagen",
+        url="/configuration?section=integrations&message=Brewfather%20API%20is%20opgeslagen",
         status_code=303,
     )
 
@@ -921,7 +921,7 @@ def create_brewery_ui(
             BusinessRuleError("BREWERY_SAVE_FAILED", "Brouwerij kon niet worden opgeslagen"),
             configuration_context,
         )
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=brewery", status_code=303)
 
 
 @router.post("/ui/breweries/{brewery_id}", include_in_schema=False)
@@ -947,7 +947,7 @@ def update_brewery_ui(
     brewery.annual_production_hl = annual_production_hl
     brewery.independent_small_brewery = form_boolean(independent_small_brewery)
     db.commit()
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=brewery", status_code=303)
 
 
 @router.post("/ui/tax-warehouses", include_in_schema=False)
@@ -997,7 +997,7 @@ def create_tax_warehouse_ui(
         )
     except BusinessRuleError as exc:
         return error_page("configuration.html", request, db, exc, configuration_context)
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=entrepot", status_code=303)
 
 
 @router.post("/ui/customs-offices", include_in_schema=False)
@@ -1025,7 +1025,7 @@ def save_customs_office_ui(
         )
     except BusinessRuleError as exc:
         return error_page("configuration.html", request, db, exc, configuration_context)
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=entrepot", status_code=303)
 
 
 @router.post("/ui/packaging-types", include_in_schema=False)
@@ -1047,7 +1047,7 @@ def create_packaging_type_ui(
             reusable=reusable,
         ),
     )
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=excise", status_code=303)
 
 
 @router.post("/ui/packaging-rules", include_in_schema=False)
@@ -1073,7 +1073,7 @@ def create_packaging_rule_ui(
             effective_to=effective_to,
         ),
     )
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=excise", status_code=303)
 
 
 @router.post("/ui/excise-rates", include_in_schema=False)
@@ -1103,7 +1103,7 @@ def create_excise_rate_ui(
             source_reference=source_reference,
         ),
     )
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=excise", status_code=303)
 
 
 @router.post("/ui/plato-categories", include_in_schema=False)
@@ -1127,7 +1127,7 @@ def create_plato_category_ui(
             effective_to=effective_to,
         ),
     )
-    return RedirectResponse(url="/configuration", status_code=303)
+    return RedirectResponse(url="/configuration?section=excise", status_code=303)
 
 
 @router.post("/ui/seed", include_in_schema=False)
@@ -1171,7 +1171,7 @@ def create_beer_ui(
         Beer,
         BeerCreate(name=name, description=description, plato=plato, brewing_yield=brewing_yield),
     )
-    return RedirectResponse(url="/basislijsten", status_code=303)
+    return RedirectResponse(url="/basislijsten?section=bieren", status_code=303)
 
 
 @router.post("/ui/beers/{beer_id}", include_in_schema=False)
@@ -1187,7 +1187,7 @@ def update_beer_ui(
     beer.plato = plato
     beer.brewing_yield = brewing_yield
     db.commit()
-    return RedirectResponse(url="/basislijsten", status_code=303)
+    return RedirectResponse(url="/basislijsten?section=bieren", status_code=303)
 
 
 @router.post("/ui/basislijst-versions", include_in_schema=False)
@@ -1215,7 +1215,7 @@ def create_basislijst_version_ui(
             document_reference=document_reference,
         ),
     )
-    return RedirectResponse(url="/basislijsten", status_code=303)
+    return RedirectResponse(url="/basislijsten?section=overview", status_code=303)
 
 
 @router.post(
@@ -1235,7 +1235,7 @@ def update_basislijst_status_ui(
         services.update_basislijst_status(db, version_id, status)
     except BusinessRuleError as exc:
         return error_page("basislijsten.html", request, db, exc, basislijst_manage_context)
-    return RedirectResponse(url="/basislijsten?message=Basislijststatus%20opgeslagen", status_code=303)
+    return RedirectResponse(url="/basislijsten?section=overview&message=Basislijststatus%20opgeslagen", status_code=303)
 
 
 @router.post("/ui/basislijst-lines", include_in_schema=False)
@@ -1259,7 +1259,7 @@ def create_basislijst_line_ui(
             )
         ],
     )
-    return RedirectResponse(url="/basislijsten", status_code=303)
+    return RedirectResponse(url="/basislijsten?section=receptuur", status_code=303)
 
 
 def bulk_basislijst_payloads(form, basislijst_version_id: int) -> list[BasislijstLineCreate]:
@@ -1308,7 +1308,7 @@ async def create_basislijst_lines_bulk_ui(
         services.create_basislijst_lines(db, payloads)
     except BusinessRuleError as exc:
         return error_page("basislijsten.html", request, db, exc, basislijst_manage_context)
-    return RedirectResponse(url="/basislijsten", status_code=303)
+    return RedirectResponse(url="/basislijsten?section=receptuur", status_code=303)
 
 
 def _brewfather_api_summary(raw_recipe: dict) -> dict:
@@ -1511,7 +1511,7 @@ async def import_brewfather_api_recipes(
             status_code=409,
         )
     message = f"{len(prepared)} Brewfather-recept(en) geïmporteerd"
-    return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
+    return RedirectResponse(url=f"/basislijsten?section=overview&message={quote(message)}", status_code=303)
 
 
 @router.post(
@@ -1539,7 +1539,7 @@ def check_brewfather_api_recipes(
         message = f"{len(warnings)} Brewfather-waarschuwing(en) gevonden"
     else:
         message = "Geen nieuwe versies of afwijkingen gevonden"
-    return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
+    return RedirectResponse(url=f"/basislijsten?section=overview&message={quote(message)}", status_code=303)
 
 
 def brewfather_recipe_from_document(document: IncomingDocument) -> BrewfatherRecipe | None:
@@ -1625,7 +1625,7 @@ def import_brewfather_pdf(
     if document is None:
         return Response("Document not found", status_code=404)
     if document.status == "IMPORTED":
-        return RedirectResponse(url="/basislijsten", status_code=303)
+        return RedirectResponse(url="/basislijsten?section=overview", status_code=303)
     try:
         recipe = brewfather_recipe_from_document(document)
         if recipe is None:
@@ -1638,7 +1638,7 @@ def import_brewfather_pdf(
         db.commit()
         return RedirectResponse(url=f"/basislijsten/brewfather/{document.id}", status_code=303)
     message = f"Brewfather-recept {version.beer.name if version.beer else version.version_number} is geïmporteerd"
-    return RedirectResponse(url=f"/basislijsten?message={quote(message)}", status_code=303)
+    return RedirectResponse(url=f"/basislijsten?section=overview&message={quote(message)}", status_code=303)
 
 
 @router.get("/reports/all", include_in_schema=False)
@@ -1763,7 +1763,7 @@ async def import_incoming_file(
         f"Import voltooid: {summary['ingredients_created']} nieuwe grondstof(fiche(s)), "
         f"{summary['lots_created']} nieuwe lot(s), {summary['lots_supplemented']} aangevuld lot(len)."
     )
-    return RedirectResponse(url=f"/incoming?message={quote(message)}", status_code=303)
+    return RedirectResponse(url=f"/incoming?section=overview&message={quote(message)}", status_code=303)
 
 
 @router.get("/incoming/{document_id}", include_in_schema=False)
@@ -1779,7 +1779,7 @@ def incoming_document_page(
     if document.document_type == "BREWFATHER_PDF":
         return RedirectResponse(url=f"/basislijsten/brewfather/{document.id}", status_code=303)
     if document.document_type == "BREWFATHER_API":
-        return RedirectResponse(url="/basislijsten", status_code=303)
+        return RedirectResponse(url="/basislijsten?section=overview", status_code=303)
     items = (document.extracted_data or {}).get("items", [])
     return templates.TemplateResponse(
         "incoming_detail.html",

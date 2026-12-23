@@ -1,8 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Eindproducten · Brouwerij Stock{% endblock %}
 {% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Eindproducten secties">
+  <a href="/finished-goods?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/finished-goods?section=lots" {% if section == 'lots' %}class="active" aria-current="page"{% endif %}>Lot aanmaken</a>
+  <a href="/finished-goods?section=releases" {% if section == 'releases' %}class="active" aria-current="page"{% endif %}>Uitslag en AC4</a>
+</nav>
 <h1>Eindproducten en AC4</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if section in ['all', 'lots'] %}
 <form method="post" action="/ui/finished-goods">
   <h2>Eindproductlot aanmaken</h2>
   <label>Batch
@@ -16,6 +23,8 @@
   <label>Erkenningsreferentie herbruikbare verpakking <input name="recognition_reference"></label>
   <button type="submit">Eindproductlot aanmaken</button>
 </form>
+{% endif %}
+{% if section in ['all', 'releases'] %}
 <form method="post" action="/ui/releases">
   <h2>Uitslag tot verbruik registreren</h2>
   <label>Eindproductlot
@@ -26,6 +35,14 @@
   <label>Gemeten Plato <input name="plato" type="number" step="0.01"></label>
   <button type="submit">Uitslag en AC4 aanmaken</button>
 </form>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Lot aanmaken</strong><p class="muted">Een eindproductlot aan een batch en verpakking koppelen.</p><a href="/finished-goods?section=lots">Lot aanmaken</a></div>
+  <div class="card"><strong>Uitslag en AC4</strong><p class="muted">Uitslag tot verbruik en accijnsvoorbereiding.</p><a href="/finished-goods?section=releases">Uitslag registreren</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview', 'lots'] %}
 <h2>Eindproductlots</h2>
 <table>
   <thead><tr><th>Lot</th><th>Batch</th><th>Verpakking</th><th>Aantal</th><th>Saldo (l)</th></tr></thead>
@@ -33,6 +50,8 @@
   {% for row in finished_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.batch.batch_number if row.batch else '' }}</td><td>{{ row.packaging.name if row.packaging else '' }}</td><td>{{ row.lot.quantity }}</td><td>{{ row.balance }}</td></tr>{% endfor %}
   </tbody>
 </table>
+{% endif %}
+{% if section in ['all', 'overview', 'releases'] %}
 <h2>Uitslagen en AC4</h2>
 <table>
   <thead><tr><th>Uitslag</th><th>Datum</th><th>Lot</th><th>AC4-status</th><th>Totaal</th><th>Deadline</th><th>Rapport</th></tr></thead>
@@ -40,4 +59,5 @@
   {% for row in release_rows %}<tr><td>{{ row.release.id }}</td><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '' }}</td><td>{{ row.declaration.status if row.declaration else 'geen' }}</td><td>{{ row.declaration.total_amount if row.declaration else '' }}</td><td>{{ row.declaration.payment_due_date if row.declaration else '' }}</td><td>{% if row.declaration %}<a href="/reports/ac4?declaration_id={{ row.declaration.id }}">Openen</a>{% endif %}</td></tr>{% endfor %}
   </tbody>
 </table>
+{% endif %}
 {% endblock %}

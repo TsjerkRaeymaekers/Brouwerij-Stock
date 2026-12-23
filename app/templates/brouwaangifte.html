@@ -6,7 +6,7 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <div class="page-actions">
   <a class="button" href="/batches">Nieuwe batch inplannen</a>
-  <a href="/configuration">Brouwerij en douanekantoor configureren</a>
+  <a href="/configuration?section=overview">Brouwerij en douanekantoor configureren</a>
   <a href="https://financien.belgium.be/nl/douane_accijnzen/ondernemingen/accijnzen/accijnsgoederen/alcohol-en-alcoholhoudende-dranken/bier" rel="noopener">Officiële FOD-informatie</a>
 </div>
 <form method="get" action="/reports/brouwaangifte">
@@ -58,7 +58,7 @@
   </tbody></table>
   <h3>Basislijst {{ declaration.version.version_number }}</h3>
   <p><strong>Graden Plato:</strong> {{ declaration.plato if declaration.plato is not none else 'ONTBREEKT' }} · <strong>Brouwrendement:</strong> {{ declaration.beer.brewing_yield or '—' }}</p>
-  {% if declaration.plato_missing %}<p class="error">Plato ontbreekt bij deze biernaam. Vul de graden Plato in via <a href="/basislijsten">Basislijsten</a> vóór indiening.</p>{% endif %}
+  {% if declaration.plato_missing %}<p class="error">Plato ontbreekt bij deze biernaam. Vul de graden Plato in via <a href="/basislijsten?section=bieren">Basislijsten</a> vóór indiening.</p>{% endif %}
   <table><thead><tr><th>Grondstof</th><th>Categorie</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Vergistbaar</th></tr></thead><tbody>
   {% for row in declaration.lines %}<tr><td>{{ row.ingredient.name if row.ingredient else row.line.ingredient_id }}</td><td>{{ row.ingredient.category if row.ingredient else '—' }}</td><td>{{ row.line.quantity_per_hl }}</td><td>{{ row.line.unit }}</td><td>{{ 'Ja' if row.ingredient and row.ingredient.fermentable else 'Nee' }}</td></tr>{% endfor %}
   </tbody></table>

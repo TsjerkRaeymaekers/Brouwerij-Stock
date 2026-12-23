@@ -1,8 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Gistvaten · Brouwerij Stock{% endblock %}
 {% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Gistvaten secties">
+  <a href="/fermenters?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/fermenters?section=fermenters" {% if section == 'fermenters' %}class="active" aria-current="page"{% endif %}>Gistvat toevoegen</a>
+  <a href="/fermenters?section=wip" {% if section == 'wip' %}class="active" aria-current="page"{% endif %}>WIP acties</a>
+</nav>
 <h1>Gistvaten en WIP</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if section in ['all', 'fermenters'] %}
 <form method="post" action="/ui/fermenters">
   <h2>Gistvat toevoegen</h2>
   <label>Belastingentrepot
@@ -16,6 +23,8 @@
   <label>Serienummer <input name="serial_number"></label>
   <button type="submit">Gistvat opslaan</button>
 </form>
+{% endif %}
+{% if section in ['all', 'overview', 'fermenters'] %}
 <h2>Huidige volumes</h2>
 <table>
   <thead><tr><th>Gistvat</th><th>Volume (l)</th><th>Capaciteit (l)</th></tr></thead>
@@ -23,6 +32,8 @@
   {% for row in fermenter_rows %}<tr><td>{{ row.fermenter.name }}</td><td>{{ row.volume }}</td><td>{{ row.fermenter.capacity_l }}</td></tr>{% endfor %}
   </tbody>
 </table>
+{% endif %}
+{% if section in ['all', 'wip'] %}
 <form method="post" action="/ui/transfers">
   <h2>Verplaatsing registreren</h2>
   <label>Batch
@@ -55,6 +66,14 @@
   <label>Gemeld door <input name="reported_by" required></label>
   <button type="submit">Verlies opslaan</button>
 </form>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Gistvat toevoegen</strong><p class="muted">Capaciteit en entrepot koppelen.</p><a href="/fermenters?section=fermenters">Gistvat toevoegen</a></div>
+  <div class="card"><strong>WIP acties</strong><p class="muted">Verplaatsingen en verliezen registreren.</p><a href="/fermenters?section=wip">WIP acties openen</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview', 'wip'] %}
 <h2>Verplaatsingen</h2>
 <table>
   <thead><tr><th>Batch</th><th>Type</th><th>Van</th><th>Naar</th><th>Volume (l)</th><th>Datum</th></tr></thead>
@@ -62,4 +81,5 @@
   {% for transfer in transfers %}<tr><td>{{ transfer.batch_id }}</td><td>{{ transfer.type }}</td><td>{{ transfer.from_fermenter_id or '' }}</td><td>{{ transfer.to_fermenter_id or '' }}</td><td>{{ transfer.volume_l }}</td><td>{{ transfer.occurred_at }}</td></tr>{% endfor %}
   </tbody>
 </table>
+{% endif %}
 {% endblock %}

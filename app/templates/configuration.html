@@ -1,10 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Configuratie · Brouwerij Stock{% endblock %}
 {% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Configuratie secties">
+  <a href="/configuration?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/configuration?section=brewery" {% if section == 'brewery' %}class="active" aria-current="page"{% endif %}>Brouwerij</a>
+  <a href="/configuration?section=entrepot" {% if section == 'entrepot' %}class="active" aria-current="page"{% endif %}>Entrepot</a>
+  <a href="/configuration?section=excise" {% if section == 'excise' %}class="active" aria-current="page"{% endif %}>Tarieven en verpakkingen</a>
+  <a href="/configuration?section=integrations" {% if section == 'integrations' %}class="active" aria-current="page"{% endif %}>Integraties</a>
+</nav>
 <h1>Wettelijke configuratie</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
 <p>Controleer tarieven en categories vóór productiegebruik. De demowaarden zijn geen juridisch advies.</p>
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Brouwerijgegevens</strong><p class="muted">Brouwerij, ondertekenaar en produktieplaats.</p><a href="/configuration?section=brewery">Brouwerij beheren</a></div>
+  <div class="card"><strong>Entrepot en douane</strong><p class="muted">Vergunningen en bevoegde kantoren.</p><a href="/configuration?section=entrepot">Entrepot beheren</a></div>
+  <div class="card"><strong>Tarieven en verpakkingen</strong><p class="muted">Accijns, verpakkingsregels en Plato-categorieën.</p><a href="/configuration?section=excise">Wettelijke instellingen</a></div>
+  <div class="card"><strong>Integraties</strong><p class="muted">Brewfather-credentials en mapselectie.</p><a href="/configuration?section=integrations">Integraties beheren</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'integrations'] %}
 <section>
   <h2>Brewfather API</h2>
   <p>Gebruik een API key met alleen de scope <code>recipes.read</code>. Stel <code>APP_SECRET_KEY</code> in op een geldige Fernet-sleutel; de API key wordt versleuteld opgeslagen en niet in de pagina getoond.</p>
@@ -22,6 +39,8 @@
   </form>
   {% if brewfather_configured %}<p class="message">Brewfather API is geconfigureerd. <a href="/basislijsten/brewfather-api">Recepten selecteren en importeren</a></p>{% endif %}
 </section>
+{% endif %}
+{% if section in ['all', 'brewery'] %}
 <section>
   <h2>Brouwerijgegevens</h2>
   <p>Deze gegevens worden automatisch op de brouwaangifte-PDF gezet.</p>
@@ -59,6 +78,8 @@
   </details>
   {% endfor %}
 </section>
+{% endif %}
+{% if section in ['all', 'entrepot'] %}
 <section>
   <h2>Belastingentrepot en douanekantoor</h2>
   <p>Het entrepotnummer en de gegevens van het bevoegde hulpkantoor worden eenmalig hier ingesteld en hergebruikt in alle aangiften.</p>
@@ -96,6 +117,8 @@
   </details>
   {% endfor %}
 </section>
+{% endif %}
+{% if section in ['all', 'excise'] %}
 <form method="post" action="/ui/packaging-types">
   <h2>Verpakkings type</h2>
   <label>Naam <input name="name" required></label>
@@ -154,4 +177,5 @@
 <table><tbody>{% for rate in rates %}<tr><td>{{ rate.rate_type }}</td><td>{{ rate.ordinary_rate or '' }}</td><td>{{ rate.special_rate or '' }}</td><td>{{ rate.total_rate or '' }}</td><td>{{ rate.effective_from }}</td></tr>{% endfor %}</tbody></table>
 <h3>Plato categories</h3>
 <table><tbody>{% for category in categories %}<tr><td>{{ category.min_plato }}–{{ category.max_plato }}</td><td>{{ category.category_plato }}</td><td>{{ category.effective_from }}</td></tr>{% endfor %}</tbody></table>
+{% endif %}
 {% endblock %}

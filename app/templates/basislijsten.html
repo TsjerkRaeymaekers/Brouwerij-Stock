@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Basislijsten · Brouwerij Stock{% endblock %}
 {% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Basislijsten secties">
+  <a href="/basislijsten?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/basislijsten?section=bieren" {% if section == 'bieren' %}class="active" aria-current="page"{% endif %}>Bieren</a>
+  <a href="/basislijsten?section=versions" {% if section == 'versions' %}class="active" aria-current="page"{% endif %}>Versies</a>
+  <a href="/basislijsten?section=receptuur" {% if section == 'receptuur' %}class="active" aria-current="page"{% endif %}>Receptuurregels</a>
+  <a href="/basislijsten?section=import" {% if section == 'import' %}class="active" aria-current="page"{% endif %}>Importeren</a>
+</nav>
 {% macro ingredient_combobox(index) %}
 <div class="ingredient-combobox" data-ingredient-combobox>
   <input type="text" class="ingredient-search" placeholder="Zoek grondstof..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Zoek grondstof rij {{ index + 1 }}">
@@ -16,6 +24,7 @@
 <p>Beheer per biernaam de graden Plato en de hoeveelheden en aard van de grondstoffen per hectoliter eindproduct. Een biernaam is de unieke naam van het bier, bijvoorbeeld ‘Tripel’. Elke basislijstversie hangt aan deze biernaam. <a href="/reports/basislijst">Printbaar basislijstrapport</a>.</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
+{% if section in ['all', 'import'] %}
 <section>
   <h2>Brewfather API</h2>
   {% if brewfather_configured %}
@@ -27,7 +36,7 @@
   <p class="muted">De controle vergelijkt de huidige Brewfather API-versie en receptinhoud met je geïmporteerde basislijsten. Er wordt niets automatisch overschreven.</p>
   {% if brewfather_warning_count %}<p class="error">{{ brewfather_warning_count }} Brewfather-waarschuwing(en); controleer de gemarkeerde basislijsten hieronder.</p>{% endif %}
   {% else %}
-  <p>Brewfather API is nog niet geconfigureerd. <a href="/configuration">Open Configuratie</a> om je UserID en API key in te stellen.</p>
+  <p>Brewfather API is nog niet geconfigureerd. <a href="/configuration?section=integrations">Open Configuratie</a> om je UserID en API key in te stellen.</p>
   {% endif %}
 </section>
 <section>
@@ -42,6 +51,8 @@
     <button type="submit">PDF uploaden en recept lezen</button>
   </form>
 </section>
+{% endif %}
+{% if section in ['all', 'bieren'] %}
 <form method="post" action="/ui/beers">
   <h2>Nieuwe biernaam</h2>
   <label>Naam bier <input name="name" required></label>
@@ -62,6 +73,8 @@
   </form>
   {% endfor %}
 </section>
+{% endif %}
+{% if section in ['all', 'versions'] %}
 <form method="post" action="/ui/basislijst-versions">
   <h2>Nieuwe basislijstversie</h2>
   <label>Naam bier
@@ -77,6 +90,8 @@
   <label>Documentreferentie <input name="document_reference"></label>
   <button type="submit">Basislijst aanmaken</button>
 </form>
+{% endif %}
+{% if section in ['all', 'receptuur'] %}
 <form method="post" action="/ui/basislijst-lines/bulk" data-dynamic-form>
   <h2>Receptuurregels toevoegen</h2>
   <label>Basislijstversie
@@ -101,6 +116,16 @@
   <div class="dynamic-actions"><button type="button" data-add-row>Rij toevoegen</button></div>
   <button type="submit">Regels opslaan</button>
 </form>
+{% endif %}
+{% if section in ['all', 'overview'] %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Bieren</strong><p class="muted">Biernamen, Plato en brouwrendement.</p><a href="/basislijsten?section=bieren">Bieren beheren</a></div>
+  <div class="card"><strong>Versies</strong><p class="muted">Nieuwe basislijstversie aanmaken.</p><a href="/basislijsten?section=versions">Versie aanmaken</a></div>
+  <div class="card"><strong>Receptuur</strong><p class="muted">Grondstoffen en hoeveelheden toevoegen.</p><a href="/basislijsten?section=receptuur">Regels toevoegen</a></div>
+  <div class="card"><strong>Importeren</strong><p class="muted">Brewfather PDF of API-recepten importeren.</p><a href="/basislijsten?section=import">Importeren</a></div>
+</div>
+{% endif %}
 <h2>Bestaande basislijsten</h2>
 {% for row in version_rows %}
 <section>
@@ -134,4 +159,5 @@
 {% else %}
 <p>Nog geen basislijsten. Maak eerst een biernaam en een basislijstversie aan.</p>
 {% endfor %}
+{% endif %}
 {% endblock %}

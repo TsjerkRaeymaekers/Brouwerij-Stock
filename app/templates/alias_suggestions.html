@@ -2,7 +2,7 @@
 {% block title %}Canonieke alias bevestigen · Brouwerij Stock{% endblock %}
 {% block content %}
 <h1>Canonieke alias bevestigen</h1>
-<p><a href="/inventory">← Terug naar grondstoffen</a></p>
+<p><a href="/inventory?section=aliases">← Terug naar aliassen</a></p>
 <p><strong>Naam op document:</strong> {{ alias_name }}<br><strong>Leverancier:</strong> {{ supplier.name if supplier else 'Onbekend / alle leveranciers' }}</p>
 <p class="muted">Mistral AI stelt alleen bestaande canonieke grondstoffen voor. Er wordt pas een alias opgeslagen nadat je een koppeling bevestigt.</p>
 {% if candidates %}

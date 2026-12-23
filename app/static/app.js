@@ -128,3 +128,16 @@ document.querySelectorAll("[data-drop-zone]").forEach((zone) => {
   });
   input.addEventListener("change", updateLabel);
 });
+
+const sidebarToggle = document.querySelector("[data-sidebar-toggle]");
+sidebarToggle?.addEventListener("click", () => {
+  const open = document.body.classList.toggle("sidebar-open");
+  sidebarToggle.setAttribute("aria-expanded", String(open));
+});
+
+document.querySelectorAll(".sidebar a").forEach((link) => {
+  link.addEventListener("click", () => {
+    document.body.classList.remove("sidebar-open");
+    sidebarToggle?.setAttribute("aria-expanded", "false");
+  });
+});

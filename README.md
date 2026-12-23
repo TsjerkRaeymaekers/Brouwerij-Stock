@@ -24,7 +24,7 @@ Laad optioneel demogegevens met:
 python -m app.seed
 ```
 
-De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindproducten en AC4, rapporten, traceerbaarheid, leveringen en wettelijke configuratie.
+De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindproducten en AC4, rapporten, traceerbaarheid, leveringen en wettelijke configuratie. De linker sidebar volgt de workflow van ontvangst tot rapportage en biedt gefocuste secties voor formulieren en overzichten. Bestaande URLs zonder `section`-parameter blijven compatibel werken.
 
 - `/incoming`: upload leveringsbonnen, facturen en foto's voor optionele Mistral OCR-extractie, of importeer CSV/XLSX. Geëxtraheerde regels worden eerst getoond ter controle voordat receipts en voorraadbewegingen worden aangemaakt.
 - `/inventory`: canonieke grondstoffiches met aliassen per leverancier. Imports gebruiken exacte canonieke namen en aliassen voordat nieuwe grondstoffen worden aangemaakt. AI doet alleen voorstellen; een alias wordt pas opgeslagen na jouw bevestiging.

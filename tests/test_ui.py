@@ -156,3 +156,37 @@ def test_ui_ingredient_and_lot_forms(db, client):
     assert response.status_code == 303, response.text
     assert db.query(IngredientAlias).count() == 1
     assert client.get("/inventory").status_code == 200
+
+
+def test_workflow_sidebar_and_basislijst_sections(db, client):
+    seed_demo(db)
+    dashboard = client.get("/")
+    assert dashboard.status_code == 200
+    assert 'id="sidebar"' in dashboard.text
+    assert "data-sidebar-toggle" in dashboard.text
+    assert "Workflows" in dashboard.text
+    overview = client.get("/basislijsten?section=overview")
+    assert overview.status_code == 200
+    assert "data-add-row" not in overview.text
+    assert "data-drop-zone" not in overview.text
+    recipe = client.get("/basislijsten?section=receptuur")
+    assert recipe.status_code == 200
+    assert "data-add-row" in recipe.text
+    assert "data-drop-zone" not in recipe.text
+
+
+def test_focused_form_sections(db, client):
+    seed_demo(db)
+    checks = [
+        ("/configuration?section=integrations", 'action="/ui/brewfather-api/credentials"', 'action="/ui/breweries"'),
+        ("/incoming?section=upload", 'action="/ui/incoming/upload"', 'action="/ui/incoming/import-file"'),
+        ("/inventory?section=receipts", 'action="/ui/ingredient-lots"', 'action="/ui/ingredients"'),
+        ("/fermenters?section=wip", 'action="/ui/transfers"', 'action="/ui/fermenters"'),
+        ("/finished-goods?section=releases", 'action="/ui/releases"', 'action="/ui/finished-goods"'),
+        ("/shipments?section=customers", 'action="/ui/customers"', 'action="/ui/shipments"'),
+    ]
+    for path, present, absent in checks:
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert present in response.text, path
+        assert absent not in response.text, path

@@ -13,7 +13,7 @@
 {% if selected %}
 <section>
   <h2>{{ beer.name if beer else 'Biernaam ontbreekt' }}</h2>
-  <p class="muted">Alleen vergistbare grondstoffen voor de accijnsadministratie. De volledige receptuur met hop, gist en andere niet-vergistbare ingrediënten blijft beschikbaar via <a href="/basislijsten">Basislijsten</a>.</p>
+  <p class="muted">Alleen vergistbare grondstoffen voor de accijnsadministratie. De volledige receptuur met hop, gist en andere niet-vergistbare ingrediënten blijft beschikbaar via <a href="/basislijsten?section=receptuur">Basislijsten</a>.</p>
   <p>
     <strong>Naam bier:</strong> {{ beer.name if beer else '—' }}<br>
     <strong>Basislijstversie:</strong> {{ selected.version_number }} · <strong>Status:</strong> {{ selected.status }}<br>

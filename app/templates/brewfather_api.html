@@ -2,7 +2,7 @@
 {% block title %}Brewfather recepten · Brouwerij Stock{% endblock %}
 {% block content %}
 <h1>Brewfather recepten selecteren en importeren</h1>
-<p><a href="/basislijsten">← Terug naar basislijsten</a> · <a href="/configuration">Brewfather-configuratie</a></p>
+<p><a href="/basislijsten?section=import">← Terug naar basislijsten</a> · <a href="/configuration?section=integrations">Brewfather-configuratie</a></p>
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if brewfather_warnings %}
@@ -13,7 +13,7 @@
 {% endif %}
 {% if not brewfather_configured %}
 <p>Configureer eerst je Brewfather UserID en API key met de scope <code>recipes.read</code>.</p>
-<p><a class="button" href="/configuration">Open Configuratie</a></p>
+<p><a class="button" href="/configuration?section=integrations">Open Configuratie</a></p>
 {% else %}
 <p>Selecteer welke recepten je als nieuwe basislijstversie wilt toevoegen. Er wordt niets automatisch geïmporteerd of overschreven.</p>
 <p>Geselecteerde map: <strong>{{ brewfather_folder }}</strong> (inclusief submappen). Recepten uit andere mappen worden niet getoond.</p>

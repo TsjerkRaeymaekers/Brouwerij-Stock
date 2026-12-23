@@ -2,7 +2,7 @@
 {% block title %}Document {{ document.id }} · Brouwerij Stock{% endblock %}
 {% block content %}
 <h1>Inkomend document {{ document.id }}</h1>
-<p><a href="/incoming">← Terug naar inkomende grondstoffen</a></p>
+<p><a href="/incoming?section=overview">← Terug naar inkomende grondstoffen</a></p>
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
 {% if document.error_message %}<p class="error">{{ document.error_message }}</p>{% endif %}
 <table>

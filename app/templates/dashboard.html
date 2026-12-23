@@ -1,47 +1,61 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Brouwerij Stock</h1>
-<p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding op één plek.</p>
+<p>Operationele voorraad, batchtraceerbaarheid en accijnsvoorbereiding op één plek. Start bij de workflow die je wilt uitvoeren.</p>
 <div class="page-actions">
-  <a class="button" href="/incoming">Inkomende grondstof registreren</a>
-  <a class="button" href="/reports/all">Alle accijnsrapporten openen</a>
+  <a class="button" href="/incoming?section=upload">Document ontvangen</a>
+  <a class="button" href="/batches">Batch inplannen</a>
 </div>
 <div class="cards">
   <div class="card">
     <strong>Batches</strong>
     <span class="metric">{{ batch_count }}</span>
     <p class="muted">Brouwsels en volledige traceerbaarheid.</p>
-    <a href="/batches">Batches beheren</a>
+    <a href="/batches">Planning openen</a>
   </div>
   <div class="card">
     <strong>Grondstoflots</strong>
     <span class="metric">{{ ingredient_lot_count }}</span>
     <p class="muted">Ontvangsten, loten en brondocumenten.</p>
-    <a href="/inventory">Grondstoffen beheren</a>
+    <a href="/inventory?section=lots">Lots openen</a>
   </div>
   <div class="card">
     <strong>Eindproductlots</strong>
     <span class="metric">{{ finished_lot_count }}</span>
     <p class="muted">Verpakkingen, uitslag en AC4-voorbereiding.</p>
-    <a href="/finished-goods">Eindproducten beheren</a>
+    <a href="/finished-goods?section=overview">Eindproducten openen</a>
   </div>
 </div>
 <section>
-  <h2>Alle modules</h2>
-  <div class="cards">
-    <div class="card"><strong>Gistvaten</strong><p class="muted">Capaciteit, verplaatsingen en WIP-verliezen.</p><a href="/fermenters">Openen</a></div>
-    <div class="card"><strong>Basislijsten</strong><p class="muted">Receptuur en graden Plato per biernaam.</p><a href="/basislijsten">Openen</a></div>
-    <div class="card"><strong>Rapporten</strong><p class="muted">Werkregister, voorraadfiches en accijnsrapporten.</p><a href="/reports">Openen</a></div>
-    <div class="card"><strong>Traceerbaarheid</strong><p class="muted">Volg grondstoffen tot eindproduct en omgekeerd.</p><a href="/traceability">Openen</a></div>
-    <div class="card"><strong>Leveringen</strong><p class="muted">Klanten, leveringen en eindproductloten.</p><a href="/shipments">Openen</a></div>
-    <div class="card"><strong>Configuratie</strong><p class="muted">Tarieven, verpakkingen en Plato-categorieën.</p><a href="/configuration">Openen</a></div>
+  <h2>Workflows</h2>
+  <div class="cards workflow-actions">
+    <div class="card">
+      <strong>1. Ontvangst en voorraad</strong>
+      <p class="muted">Document controleren, grondstoffiches en lots beheren.</p>
+      <a href="/incoming?section=overview">Ontvangst starten</a> · <a href="/inventory?section=ingredients">Grondstoffen</a>
+    </div>
+    <div class="card">
+      <strong>2. Recept en productie</strong>
+      <p class="muted">Basislijst activeren, batch plannen en WIP bijhouden.</p>
+      <a href="/basislijsten?section=overview">Basislijsten</a> · <a href="/batches">Batchplanning</a>
+    </div>
+    <div class="card">
+      <strong>3. Eindproduct en levering</strong>
+      <p class="muted">Eindproductlot aanmaken, uitslag registreren en leveringen volgen.</p>
+      <a href="/finished-goods?section=overview">Eindproducten</a> · <a href="/shipments?section=overview">Leveringen</a>
+    </div>
+    <div class="card">
+      <strong>4. Accijns en rapport</strong>
+      <p class="muted">Brouwaangifte, AC4, traceerbaarheid en rapporten.</p>
+      <a href="/reports/brouwaangifte">Brouwaangifte</a> · <a href="/reports">Rapporten</a>
+    </div>
   </div>
 </section>
-<section>
-  <h2>Demogegevens</h2>
+<details class="demo-data">
+  <summary>Demogegevens</summary>
   <p class="muted">Laad een complete set voorbeeldgegevens om de schermen uit te proberen.</p>
   <form method="post" action="/ui/seed">
     <button type="submit">Demogegevens laden</button>
   </form>
-</section>
+</details>
 {% endblock %}
