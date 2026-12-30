@@ -473,7 +473,10 @@ def test_generated_cct_tank_svg_contains_live_information(db, client):
     assert "SVG-TANK" in response.text
     assert "Volume:" in response.text
     assert "CIP:" in response.text
+    assert 'text-anchor="middle"' in response.text
+    assert 'x="310"' not in response.text
     page = client.get("/fermenters?section=overview")
     assert page.status_code == 200
     assert 'class="tank-image"' in page.text
-    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-7" in page.text
+    assert "tank-gauge" not in page.text
+    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-8" in page.text

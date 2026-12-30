@@ -896,8 +896,8 @@ def fermenter_svg(db: Session, fermenter: Fermenter) -> str:
     tank = row["fermenter"]
     batch = row["current_batch"]
     volume_percent = max(0, min(100, row["volume_percent"]))
-    fill_height = 120 * volume_percent / 100
-    fill_y = 185 - fill_height
+    fill_height = 255 * volume_percent / 100
+    fill_y = 310 - fill_height
     cip = (
         "vereist"
         if tank.cip_required
@@ -908,32 +908,29 @@ def fermenter_svg(db: Session, fermenter: Fermenter) -> str:
         if tank.disinfected_at
         else "niet geregistreerd"
     )
-    title = xml_escape(_svg_short(tank.name, 34))
-    batch_text = xml_escape(_svg_short(batch.batch_number if batch else "geen actieve batch", 28))
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="tank-title tank-desc" data-fermenter-id="{tank.id}">
+    title = xml_escape(_svg_short(tank.name, 24))
+    batch_text = xml_escape(_svg_short(batch.batch_number if batch else "geen batch", 22))
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="420" height="440" viewBox="0 0 420 440" role="img" aria-labelledby="tank-title tank-desc" data-fermenter-id="{tank.id}">
   <title id="tank-title">CCT-tank {title}</title>
-  <desc id="tank-desc">Generieke CCT-tank met volume, batch, CIP, desinfectie en verliesinformatie.</desc>
-  <rect width="640" height="360" rx="16" fill="#f6f3ed"/>
-  <text x="24" y="36" fill="#332219" font-family="sans-serif" font-size="23" font-weight="700">CCT-tank {title}</text>
-  <g transform="translate(25 52)" stroke="#573c2b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M140 5 V28 M105 28 H175 M140 5 V-5" fill="none"/>
-    <rect x="45" y="35" width="190" height="150" rx="35" fill="#dbe7ef"/>
-    <path d="M45 185 H235 L140 260 Z" fill="#dbe7ef"/>
-    <rect x="55" y="{fill_y:.2f}" width="170" height="{fill_height:.2f}" rx="20" fill="#b7791f" stroke="none" opacity="0.65"/>
-    <path d="M75 250 L60 295 M205 250 L220 295 M52 295 H228" fill="none"/>
-    <circle cx="140" cy="92" r="24" fill="#fffdf9"/>
-    <path d="M140 92 L153 79 M112 150 H168 M112 165 H168" fill="none" stroke="#6b625a"/>
-    <path d="M235 80 H270 V220 H235" fill="none" stroke="#166534"/>
+  <desc id="tank-desc">Alleen de CCT-tank met volume, batch, CIP, desinfectie en verliesinformatie binnenin de tank.</desc>
+  <rect width="420" height="440" rx="16" fill="#f6f3ed"/>
+  <g stroke="#573c2b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M210 5 V45 M175 45 H245 M210 5 V-5" fill="none"/>
+    <rect x="60" y="55" width="300" height="255" rx="45" fill="#dbe7ef"/>
+    <path d="M60 310 H360 L210 400 Z" fill="#dbe7ef"/>
+    <rect x="72" y="{fill_y:.2f}" width="276" height="{fill_height:.2f}" rx="30" fill="#b7791f" stroke="none" opacity="0.25"/>
+    <path d="M95 390 L75 430 M325 390 L345 430 M70 430 H350" fill="none"/>
+    <path d="M360 105 H390 V285 H360" fill="none" stroke="#166534"/>
   </g>
-  <rect x="310" y="55" width="305" height="265" rx="12" fill="#fffdf9" stroke="#ded5c8"/>
-  <g fill="#292524" font-family="sans-serif" font-size="16">
-    <text x="330" y="88">Volume: {_svg_number(row['volume'])} / {_svg_number(tank.capacity_l)} l</text>
-    <text x="330" y="122">Batch: {batch_text}</text>
-    <text x="330" y="156">CIP: {xml_escape(cip)}</text>
-    <text x="330" y="190">Desinfectie: {xml_escape(disinfection)}</text>
-    <text x="330" y="224">Verlies: {_svg_number(row['loss']['total_l'])} l</text>
-    <text x="330" y="258">Gem. per batch: {_svg_number(row['loss']['average_per_batch_l'])} l</text>
-    <text x="330" y="292" fill="#6b625a" font-size="13">{_svg_number(volume_percent)}% van de capaciteit gevuld</text>
+  <g text-anchor="middle" fill="#292524" font-family="sans-serif">
+    <text x="210" y="98" font-size="20" font-weight="700">CCT {title}</text>
+    <text x="210" y="135" font-size="16">Volume: {_svg_number(row['volume'])} / {_svg_number(tank.capacity_l)} l</text>
+    <text x="210" y="170" font-size="16">Batch: {batch_text}</text>
+    <text x="210" y="205" font-size="16">CIP: {xml_escape(cip)}</text>
+    <text x="210" y="240" font-size="15">Desinfectie: {xml_escape(disinfection)}</text>
+    <text x="210" y="275" font-size="16">Verlies: {_svg_number(row['loss']['total_l'])} l</text>
+    <text x="210" y="305" font-size="15">Gem.: {_svg_number(row['loss']['average_per_batch_l'])} l/batch</text>
+    <text x="210" y="335" font-size="13" fill="#6b625a">{_svg_number(volume_percent)}% gevuld</text>
   </g>
 </svg>"""
 
