@@ -80,6 +80,17 @@ router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 BULK_BASISLIJST_ROWS = 6
 INGREDIENT_PAGE_SIZE = 20
+INCOMING_REVIEW_FIELDS = (
+    "ingredient",
+    "category",
+    "unit",
+    "lot_code",
+    "quantity",
+    "expiry_date",
+    "supplier",
+    "delivery_note",
+    "received_at",
+)
 
 
 def create_record(db: Session, model, payload):
@@ -2417,7 +2428,8 @@ def incoming_document_page(
     if document.document_type == "BREWFATHER_API":
         return RedirectResponse(url="/basislijsten?section=overview", status_code=303)
     items = (document.extracted_data or {}).get("items", [])
-    return templates.TemplateResponse(
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
         "incoming_detail.html",
         {
             "request": request,
@@ -2426,23 +2438,47 @@ def incoming_document_page(
             "items": items,
             "receipts": db.query(Receipt).filter_by(incoming_document_id=document.id).all(),
             "message": message,
+            "csrf_token": token,
         },
     )
+    return with_csrf_cookie(request, response)
 
 
-@router.post("/ui/incoming/{document_id}/import", include_in_schema=False)
-def import_extracted_document(
+@router.post(
+    "/ui/incoming/{document_id}/import",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+async def import_extracted_document(
+    request: Request,
     document_id: int,
+    csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
     document = db.get(IncomingDocument, document_id)
     if document is None:
         return Response("Document not found", status_code=404)
+    validate_csrf(request, csrf_token)
     items = (document.extracted_data or {}).get("items", [])
+    form = await request.form()
+    updated_items = []
+    for index, original in enumerate(items):
+        row = dict(original) if isinstance(original, dict) else {}
+        for field in INCOMING_REVIEW_FIELDS:
+            value = form.get(f"item_{index}_{field}")
+            if value is not None:
+                row[field] = value.strip() if isinstance(value, str) else value
+                if row[field] == "":
+                    row[field] = None
+        updated_items.append(row)
+    extracted_data = dict(document.extracted_data or {})
+    extracted_data["items"] = updated_items
+    document.extracted_data = extracted_data
+    db.commit()
     try:
-        summary = services.import_incoming_rows(db, items, document=document)
+        summary = services.import_incoming_rows(db, updated_items, document=document)
     except services.BusinessRuleError as exc:
-        document.status = "ERROR"
+        document.status = "REVIEW"
         document.error_message = f"{exc.code}: {exc.message}"
         db.commit()
         return RedirectResponse(url=f"/incoming/{document.id}", status_code=303)

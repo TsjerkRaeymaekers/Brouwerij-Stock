@@ -1,6 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Document {{ document.id }} · Brouwerij Stock{% endblock %}
 {% block content %}
+{% set editable = document.status == 'REVIEW' %}
+{% set review_fields = [
+  ('ingredient', 'Grondstof'),
+  ('category', 'Categorie'),
+  ('unit', 'Eenheid'),
+  ('lot_code', 'Lotnummer'),
+  ('quantity', 'Hoeveelheid'),
+  ('expiry_date', 'Houdbaar tot'),
+  ('supplier', 'Leverancier'),
+  ('delivery_note', 'Leveringsbon'),
+  ('received_at', 'Ontvangst')
+] %}
 <h1>Inkomend document {{ document.id }}</h1>
 <p><a href="/incoming?section=overview">← Terug naar inkomende grondstoffen</a></p>
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
@@ -17,12 +29,41 @@
 </table>
 <h2>Geëxtraheerde regels</h2>
 {% if items %}
-<table>
-  <thead><tr><th>Grondstof</th><th>Categorie</th><th>Lot</th><th>Hoeveelheid</th><th>Eenheid</th><th>Houdbaar tot</th><th>Leverancier</th><th>Leveringsbon</th></tr></thead>
-  <tbody>
-  {% for row in items %}<tr><td>{{ row.ingredient }}</td><td>{{ row.category }}</td><td>{{ row.lot_code }}</td><td>{{ row.quantity }}</td><td>{{ row.unit }}</td><td>{{ row.expiry_date or '—' }}</td><td>{{ row.supplier or '—' }}</td><td>{{ row.delivery_note or '—' }}</td></tr>{% endfor %}
-  </tbody>
-</table>
+  {% if editable %}
+  <form method="post" action="/ui/incoming/{{ document.id }}/import">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {% endif %}
+  <p class="muted">Controleer het AI-voorstel. Lotnummer, hoeveelheid, eenheid en datums kun je rechtstreeks aanpassen. Bij importeren zijn grondstof, eenheid, lotnummer en hoeveelheid verplicht.</p>
+  <div class="table-scroll">
+    <table class="form-table">
+      <thead><tr>{% for field, label in review_fields %}<th>{{ label }}</th>{% endfor %}<th>Controle</th></tr></thead>
+      <tbody>
+      {% for row in items %}
+        {% set row_index = loop.index0 %}
+        {% set row_warnings = row.get('warnings') or [] %}
+        {% if row_warnings is string %}{% set row_warnings = [row_warnings] %}{% endif %}
+        <tr>
+        {% for field, label in review_fields %}
+          <td>
+            {% if editable %}
+            <input name="item_{{ row_index }}_{{ field }}" value="{{ row.get(field) if row.get(field) is not none else '' }}" aria-label="{{ label }} regel {{ row_index + 1 }}">
+            {% else %}
+            {{ row.get(field) if row.get(field) is not none else '—' }}
+            {% endif %}
+          </td>
+        {% endfor %}
+        <td>
+          {% for warning in row_warnings %}<div class="message">{{ warning }}</div>{% else %}—{% endfor %}
+        </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if editable %}
+  <button type="submit">Controleer en importeer in voorraad</button>
+  </form>
+  {% endif %}
 {% else %}
 <p>Geen geëxtraheerde regels. Upload een Excel- of CSV-bestand via de incoming-pagina of probeer AI-extractie opnieuw.</p>
 {% endif %}
@@ -32,12 +73,6 @@
   <thead><tr><th>Receipt</th><th>Lot</th><th>Datum</th><th>Hoeveelheid</th><th>Eenheid</th></tr></thead>
   <tbody>{% for receipt in receipts %}<tr><td>{{ receipt.id }}</td><td>{{ receipt.ingredient_lot_id }}</td><td>{{ receipt.received_at }}</td><td>{{ receipt.quantity }}</td><td>{{ receipt.unit }}</td></tr>{% endfor %}</tbody>
 </table>
-{% endif %}
-{% if document.status == 'REVIEW' and items %}
-<form method="post" action="/ui/incoming/{{ document.id }}/import">
-  <p>Controleer bovenstaande regels. Bij importeren worden nieuwe loten aangemaakt of bestaande loten aangevuld met een receipt en voorraadbeweging.</p>
-  <button type="submit">Regels importeren in voorraad</button>
-</form>
 {% endif %}
 {% if document.status == 'IMPORTED' %}<p class="message">Dit document is al verwerkt en gekoppeld aan de voorraad.</p>{% endif %}
 {% endblock %}

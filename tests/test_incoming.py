@@ -4,11 +4,15 @@ from datetime import date
 from decimal import Decimal
 
 import httpx
+import pytest
 from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
 from app import services
-from app.schemas import BrewfatherRecipe
+from app.errors import BusinessRuleError
+from app.main import app
+from app.schemas import BrewfatherRecipe, IncomingReviewRow
 from app.models import (
     BasislijstLine,
     BasislijstVersion,
@@ -753,3 +757,225 @@ def test_approved_brewfather_import_updates_existing_beer_plato(db):
     db.refresh(beer)
     assert beer.plato == Decimal("12.5")
     assert beer.brewing_yield == Decimal("85")
+
+
+def test_ai_upload_stores_editable_review_rows(db, client, monkeypatch):
+    def fake_extract(document, db=None):
+        return [
+            IncomingReviewRow(
+                ingredient="AI Mout",
+                unit="kg",
+                quantity="25",
+                lot_code=None,
+                warnings=["lotnummer ontbreekt; vul aan"],
+            )
+        ]
+
+    monkeypatch.setattr(services, "extract_incoming_document", fake_extract)
+    response = client.post(
+        "/ui/incoming/upload",
+        data={"use_ai": "true", "document_type": "DELIVERY_NOTE"},
+        files={"file": ("delivery.pdf", b"%PDF-1.4 test", "application/pdf")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    document = db.query(IncomingDocument).one()
+    assert document.status == "REVIEW"
+    assert document.extracted_data["items"][0]["lot_code"] is None
+    page = client.get(f"/incoming/{document.id}")
+    assert page.status_code == 200
+    assert 'name="item_0_lot_code"' in page.text
+
+
+def _review_document(db):
+    document = IncomingDocument(
+        document_type="DELIVERY_NOTE",
+        file_name="review-delivery.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+        status="REVIEW",
+        extracted_data={
+            "items": [
+                {
+                    "ingredient": "Review Mout",
+                    "category": "RAW_MATERIAL",
+                    "unit": "kg",
+                    "lot_code": None,
+                    "quantity": "25",
+                    "expiry_date": None,
+                    "supplier": None,
+                    "delivery_note": "DL-REVIEW",
+                    "received_at": None,
+                    "warnings": ["lotnummer ontbreekt; vul aan"],
+                }
+            ]
+        },
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+    return document
+
+
+def test_ai_delivery_note_keeps_incomplete_rows_for_review(monkeypatch):
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, url, **kwargs):
+            if url.endswith("/ocr"):
+                return FakeResponse({"pages": [{"markdown": "Leveringsbon met on-duidelijke regels"}]})
+            payload = {
+                "items": [
+                    {
+                        "ingredient": "Mout",
+                        "unit": "kg",
+                        "lot_code": None,
+                        "quantity": "30 750",
+                        "expiry_date": "13/45/2026",
+                        "received_at": "03/12/2026",
+                    },
+                    "geen geldig object",
+                    {
+                        "ingredient": "Hop",
+                        "unit": "kg",
+                        "lot_code": "HOP-1",
+                        "quantity": True,
+                    },
+                ]
+            }
+            content = f"```json\n{json.dumps(payload)}\n```"
+            return FakeResponse({"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    document = IncomingDocument(
+        file_name="delivery.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+    )
+    rows = services.extract_incoming_document(document)
+    assert len(rows) == 3
+    assert rows[0].lot_code is None
+    assert rows[0].quantity == "30 750"
+    assert rows[0].expiry_date == "13/45/2026"
+    assert any("lotnummer" in warning for warning in rows[0].warnings)
+    assert any("hoeveelheid" in warning for warning in rows[0].warnings)
+    assert any("houdbaarheidsdatum" in warning for warning in rows[0].warnings)
+    assert rows[1].ingredient is None
+    assert rows[1].warnings == ["Ongeldige AI-regel; vul de gegevens handmatig in"]
+    assert rows[2].quantity == "True"
+    assert any("hoeveelheid" in warning for warning in rows[2].warnings)
+
+
+def test_csv_import_remains_strict_when_lot_is_missing():
+    with pytest.raises(BusinessRuleError) as error:
+        services.parse_incoming_file(
+            "delivery.csv",
+            b"ingredient,unit,lot_code,quantity\nMout,kg,,25\n",
+        )
+    assert error.value.code == "INVALID_IMPORT_ROW"
+
+
+def test_incoming_review_edits_are_preserved_until_complete(db, client):
+    document = _review_document(db)
+    page = client.get(f"/incoming/{document.id}")
+    assert page.status_code == 200
+    assert 'name="item_0_lot_code"' in page.text
+    assert "lotnummer ontbreekt; vul aan" in page.text
+    token = client.cookies.get("brewfather_csrf")
+    assert token
+    payload = {
+        "_csrf": token,
+        "item_0_ingredient": "Review Mout",
+        "item_0_category": "RAW_MATERIAL",
+        "item_0_unit": "kg",
+        "item_0_lot_code": "",
+        "item_0_quantity": "25",
+        "item_0_expiry_date": "",
+        "item_0_supplier": "",
+        "item_0_delivery_note": "DL-REVIEW",
+        "item_0_received_at": "",
+    }
+    response = client.post(
+        f"/ui/incoming/{document.id}/import",
+        data=payload,
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    db.refresh(document)
+    assert document.status == "REVIEW"
+    assert "INCOMPLETE_REVIEW_ROW" in document.error_message
+    assert document.extracted_data["items"][0]["quantity"] == "25"
+    assert db.query(IngredientLot).count() == 0
+    page = client.get(f"/incoming/{document.id}")
+    assert "INCOMPLETE_REVIEW_ROW" in page.text
+    assert 'value="25"' in page.text
+
+    payload["item_0_lot_code"] = "LOT-REVIEW-1"
+    response = client.post(
+        f"/ui/incoming/{document.id}/import",
+        data=payload,
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    db.refresh(document)
+    assert document.status == "IMPORTED"
+    assert document.error_message is None
+    ingredient = db.query(Ingredient).filter_by(name="Review Mout").one()
+    lot = db.query(IngredientLot).filter_by(lot_code="LOT-REVIEW-1").one()
+    assert lot.ingredient_id == ingredient.id
+    assert db.query(Receipt).count() == 1
+
+
+def test_incoming_review_handles_null_warnings(db, client):
+    document = _review_document(db)
+    document.extracted_data["items"][0]["warnings"] = None
+    db.commit()
+    page = client.get(f"/incoming/{document.id}")
+    assert page.status_code == 200
+    assert 'name="item_0_lot_code"' in page.text
+
+
+def test_incoming_review_import_requires_csrf(db, client):
+    document = _review_document(db)
+    response = client.post(
+        f"/ui/incoming/{document.id}/import",
+        data={"item_0_ingredient": "Review Mout"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403
+    db.refresh(document)
+    assert document.status == "REVIEW"
+    assert db.query(IngredientLot).count() == 0
+
+
+def test_incoming_review_import_rejects_non_loopback(db):
+    document = _review_document(db)
+    with TestClient(app, client=("203.0.113.10", 50000)) as remote_client:
+        response = remote_client.post(
+            f"/ui/incoming/{document.id}/import",
+            data={},
+            follow_redirects=False,
+        )
+    assert response.status_code == 403
+    assert "Alleen lokale toegang" in response.text
+    db.refresh(document)
+    assert document.status == "REVIEW"

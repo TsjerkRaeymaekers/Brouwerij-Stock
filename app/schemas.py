@@ -70,6 +70,19 @@ class IncomingRow(BaseSchema):
     received_at: datetime | None = None
 
 
+class IncomingReviewRow(BaseSchema):
+    ingredient: str | None = None
+    category: str | None = "RAW_MATERIAL"
+    unit: str | None = None
+    lot_code: str | None = None
+    quantity: Decimal | str | None = None
+    expiry_date: date | str | None = None
+    supplier: str | None = None
+    delivery_note: str | None = None
+    received_at: datetime | str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
 class BrewfatherRecipeItem(BaseSchema):
     ingredient: str
     quantity_per_hl: Decimal

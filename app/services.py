@@ -64,6 +64,7 @@ from app.schemas import (
     FermenterTransferCreate,
     FinishedGoodLotCreate,
     IncomingRow,
+    IncomingReviewRow,
     IngredientCreate,
     IngredientLotCreate,
     ReleaseCreate,
@@ -593,16 +594,23 @@ def _parse_import_datetime(value) -> datetime | None:
         return datetime.combine(value, datetime.min.time())
     try:
         return datetime.fromisoformat(str(value).strip())
-    except ValueError as exc:
-        raise BusinessRuleError("INVALID_IMPORT_DATE", f"Onbekende datum/tijd: {value}") from exc
+    except ValueError:
+        try:
+            return datetime.combine(_parse_import_date(value), datetime.min.time())
+        except BusinessRuleError as exc:
+            raise BusinessRuleError("INVALID_IMPORT_DATE", f"Onbekende datum/tijd: {value}") from exc
 
 
-def _incoming_row_from_mapping(row: dict) -> IncomingRow:
-    normalized = {
+def _normalize_incoming_mapping(row: dict) -> dict:
+    return {
         str(key).strip().lower().replace(" ", "_").replace("-", "_"): value
         for key, value in row.items()
         if key is not None
     }
+
+
+def _incoming_row_from_mapping(row: dict) -> IncomingRow:
+    normalized = _normalize_incoming_mapping(row)
     ingredient = _import_value(normalized, "ingredient")
     unit = _import_value(normalized, "unit")
     lot_code = _import_value(normalized, "lot_code")
@@ -631,6 +639,144 @@ def _incoming_row_from_mapping(row: dict) -> IncomingRow:
         else None,
         received_at=_parse_import_datetime(_import_value(normalized, "received_at")),
     )
+
+
+_REVIEW_REQUIRED_FIELDS = {
+    "ingredient": "grondstof",
+    "unit": "eenheid",
+    "lot_code": "lotnummer",
+    "quantity": "hoeveelheid",
+}
+
+
+def _review_text(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value.strip() or None
+    return str(value)
+
+
+def _review_quantity(value):
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else str(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError):
+            return str(value)
+        return number if number.is_finite() else str(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    if re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?", text):
+        decimals = re.split(r"[.,]", text)[-1]
+        if "," in text and len(decimals) > 2:
+            return text
+        try:
+            return Decimal(text.replace(",", "."))
+        except InvalidOperation:
+            return text
+    return text
+
+
+def _review_date(value, with_time: bool = False):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        return _parse_import_datetime(value) if with_time else _parse_import_date(value)
+    except BusinessRuleError:
+        return str(value).strip()
+
+
+def _incoming_review_row_from_mapping(raw) -> IncomingReviewRow:
+    if isinstance(raw, IncomingReviewRow):
+        return raw
+    if not isinstance(raw, dict):
+        return IncomingReviewRow(warnings=["Ongeldige AI-regel; vul de gegevens handmatig in"])
+    normalized = _normalize_incoming_mapping(raw)
+    quantity = _review_quantity(_import_value(normalized, "quantity"))
+    expiry_date = _review_date(_import_value(normalized, "expiry_date"))
+    received_at = _review_date(_import_value(normalized, "received_at"), with_time=True)
+    warnings = []
+    raw_warnings = raw.get("warnings", [])
+    if isinstance(raw_warnings, list):
+        warnings.extend(str(item) for item in raw_warnings)
+    elif raw_warnings:
+        warnings.append(str(raw_warnings))
+    for field, label in _REVIEW_REQUIRED_FIELDS.items():
+        value = _import_value(normalized, field)
+        if value is None or not str(value).strip():
+            warnings.append(f"{label} ontbreekt; vul aan")
+    if isinstance(quantity, str):
+        warnings.append("Controleer hoeveelheid en eenheid")
+    elif isinstance(quantity, Decimal) and quantity <= 0:
+        warnings.append("Hoeveelheid moet positief zijn")
+    if isinstance(expiry_date, str):
+        warnings.append("Controleer houdbaarheidsdatum")
+    if isinstance(received_at, str):
+        warnings.append("Controleer ontvangstdatum")
+    return IncomingReviewRow(
+        ingredient=_review_text(_import_value(normalized, "ingredient")),
+        category=_review_text(_import_value(normalized, "category")) or "RAW_MATERIAL",
+        unit=_review_text(_import_value(normalized, "unit")),
+        lot_code=_review_text(_import_value(normalized, "lot_code")),
+        quantity=quantity,
+        expiry_date=expiry_date,
+        supplier=_review_text(_import_value(normalized, "supplier")),
+        delivery_note=_review_text(_import_value(normalized, "delivery_note")),
+        received_at=received_at,
+        warnings=list(dict.fromkeys(warnings)),
+    )
+
+
+def _incoming_review_row_to_import(row, index: int) -> IncomingRow:
+    data = row.model_dump() if isinstance(row, IncomingReviewRow) else dict(row)
+    normalized = _normalize_incoming_mapping(data)
+    missing = []
+    for field, label in _REVIEW_REQUIRED_FIELDS.items():
+        value = _import_value(normalized, field)
+        if value is None or not str(value).strip():
+            missing.append(label)
+    if missing:
+        raise BusinessRuleError(
+            "INCOMPLETE_REVIEW_ROW",
+            f"Regel {index}: vul {', '.join(missing)} in",
+        )
+    try:
+        return _incoming_row_from_mapping(data)
+    except BusinessRuleError as exc:
+        raise BusinessRuleError("INVALID_REVIEW_ROW", f"Regel {index}: {exc.message}") from exc
+
+
+def _parse_ai_json_object(content) -> dict:
+    if isinstance(content, dict):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text", ""), str):
+                parts.append(part["text"])
+        content = "".join(parts)
+    if not isinstance(content, str):
+        raise ValueError("AI-content is geen tekst")
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start < 0 or end <= start:
+            raise
+        payload = json.loads(text[start : end + 1])
+    if not isinstance(payload, dict):
+        raise ValueError("AI-response is geen JSON-object")
+    return payload
 
 
 def parse_incoming_file(filename: str, content: bytes) -> list[IncomingRow]:
@@ -671,7 +817,11 @@ def parse_incoming_file(filename: str, content: bytes) -> list[IncomingRow]:
     return rows
 
 
-def import_incoming_rows(db: Session, rows: list[IncomingRow], document: IncomingDocument | None = None) -> dict:
+def import_incoming_rows(
+    db: Session,
+    rows: list[IncomingRow | IncomingReviewRow | dict],
+    document: IncomingDocument | None = None,
+) -> dict:
     if not rows:
         raise BusinessRuleError("EMPTY_IMPORT", "Geen importregels om te verwerken")
     summary = {"ingredients_created": 0, "lots_created": 0, "lots_supplemented": 0}
@@ -679,8 +829,13 @@ def import_incoming_rows(db: Session, rows: list[IncomingRow], document: Incomin
         if document is not None:
             db.add(document)
             db.flush()
-        for raw_row in rows:
-            row = raw_row if isinstance(raw_row, IncomingRow) else IncomingRow.model_validate(raw_row)
+        for index, raw_row in enumerate(rows, start=1):
+            if isinstance(raw_row, IncomingRow):
+                row = raw_row
+            elif isinstance(raw_row, (IncomingReviewRow, dict)):
+                row = _incoming_review_row_to_import(raw_row, index)
+            else:
+                row = IncomingRow.model_validate(raw_row)
             supplier = None
             if document is not None and document.supplier_id:
                 supplier = db.get(Supplier, document.supplier_id)
@@ -781,7 +936,7 @@ def import_incoming_rows(db: Session, rows: list[IncomingRow], document: Incomin
 def extract_incoming_document(
     document: IncomingDocument,
     db: Session | None = None,
-) -> list[IncomingRow]:
+) -> list[IncomingReviewRow]:
     api_key = _mistral_api_key(db)
     if not api_key:
         raise BusinessRuleError(
@@ -805,11 +960,14 @@ def extract_incoming_document(
     import httpx
 
     prompt = (
-        "Extract incoming brewery raw-material lines from this delivery document. "
-        "Return only a JSON object with an items array. Each item must contain "
-        "ingredient, category, unit, lot_code, quantity, expiry_date, supplier, "
-        "delivery_note and received_at. Use null for missing optional values and "
-        "ISO dates. Do not invent values."
+        "Extract the best possible incoming brewery raw-material lines from this delivery document. "
+        "Return only a JSON object with an items array and an optional warnings array. "
+        "Each item may contain ingredient, category, unit, lot_code, quantity, expiry_date, "
+        "supplier, delivery_note, received_at and warnings. Use null for missing or uncertain "
+        "values and do not invent values. Keep rows with missing lot codes so a reviewer can "
+        "complete them. Normalize unambiguous dates to ISO format and decimal-comma quantities, "
+        "but preserve ambiguous text and explain it in warnings. Do not include packaging or "
+        "administrative rows unless they are ingredients."
     )
     try:
         with httpx.Client(timeout=120) as client:
@@ -857,16 +1015,22 @@ def extract_incoming_document(
         content = chat_payload["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf geen geldige extractie") from exc
-    if isinstance(content, list):
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    if not isinstance(content, str):
-        raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI gaf geen geldige extractie")
     try:
-        extracted = json.loads(content)
-        items = extracted["items"]
+        extracted = _parse_ai_json_object(content)
+        items = extracted.get("items")
         if not isinstance(items, list) or not items:
             raise ValueError("items is leeg")
-        return [IncomingRow.model_validate(item) for item in items]
+        rows = []
+        for item in items:
+            try:
+                rows.append(_incoming_review_row_from_mapping(item))
+            except (BusinessRuleError, TypeError, ValueError, AttributeError, ArithmeticError):
+                rows.append(
+                    IncomingReviewRow(
+                        warnings=["Ongeldige AI-regel; vul de gegevens handmatig in"]
+                    )
+                )
+        return rows
     except (ValueError, KeyError, TypeError) as exc:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI extractie heeft een ongeldig formaat") from exc
 
