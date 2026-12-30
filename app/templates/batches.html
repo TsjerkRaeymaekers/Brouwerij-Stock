@@ -16,8 +16,9 @@
       {% for beer in beers %}<option value="{{ beer.id }}">{{ beer.name }}</option>{% endfor %}
     </select>
   </label>
-  <label>Gistvat
-    <select name="fermenter_id" required>
+  <label>Gistvat (optioneel bij planning)
+    <select name="fermenter_id">
+      <option value="">Kies later bij het brouwen</option>
       {% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }} ({{ fermenter.capacity_l }} l)</option>{% endfor %}
     </select>
   </label>
@@ -46,9 +47,7 @@
         <td>{{ batch.status }}</td>
         <td>
           {% if batch.status == 'PLANNED' %}
-          <form class="inline-form" method="post" action="/ui/batches/{{ batch.id }}/start">
-            <button type="submit">Start productie</button>
-          </form>
+          <a class="button" href="/batches/{{ batch.id }}/start">Brouwen en controleren</a>
           {% else %}—{% endif %}
         </td>
       </tr>{% else %}<tr><td colspan="7">Nog geen batches.</td></tr>{% endfor %}

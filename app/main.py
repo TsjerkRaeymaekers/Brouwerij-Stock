@@ -36,7 +36,9 @@ from app.models import (
 from app.schemas import (
     BasislijstLineCreate,
     BasislijstVersionCreate,
+    BatchAllocationCreate,
     BatchCreate,
+    BatchStartCreate,
     BeerCreate,
     BreweryCreate,
     CustomsOfficeCreate,
@@ -58,7 +60,15 @@ from app.schemas import (
 )
 from app import services
 from app.services import BusinessRuleError
-from app.ui import router as ui_router
+from app.ui import (
+    ensure_csrf_token,
+    parse_optional_decimal_form,
+    parse_optional_int_form,
+    require_loopback,
+    validate_csrf,
+    with_csrf_cookie,
+    router as ui_router,
+)
 
 app = FastAPI(title=settings.app_name)
 app.mount(
@@ -180,8 +190,8 @@ def plan_batch(payload: BatchCreate, db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/batches/{batch_id}/start", status_code=200)
-def start_batch(batch_id: int, db: Session = Depends(get_db)):
-    batch, warnings = services.start_batch(db, batch_id)
+def start_batch(batch_id: int, payload: BatchStartCreate | None = None, db: Session = Depends(get_db)):
+    batch, warnings = services.start_batch(db, batch_id, payload)
     return {"batch": model_dict(batch), "warnings": warnings}
 
 
@@ -371,7 +381,7 @@ def plan_batch_ui(
     batch_number: str = Form(...),
     beer_id: int | None = Form(None),
     beer_type_id: int | None = Form(None),
-    fermenter_id: int = Form(...),
+    fermenter_id: str | None = Form(None),
     planned_volume_hl: Decimal = Form(...),
     production_date: date = Form(...),
     mash_start_at: datetime | None = Form(None),
@@ -389,7 +399,7 @@ def plan_batch_ui(
             BatchCreate(
                 batch_number=batch_number,
                 beer_id=selected_beer_id,
-                fermenter_id=fermenter_id,
+                fermenter_id=parse_optional_int_form(fermenter_id),
                 planned_volume_hl=planned_volume_hl,
                 production_date=production_date,
                 mash_start_at=mash_start_at,
@@ -407,16 +417,125 @@ def plan_batch_ui(
         )
 
 
-@app.post("/ui/batches/{batch_id}/start", include_in_schema=False)
-def start_batch_ui(request: Request, batch_id: int, db: Session = Depends(get_db)):
+def batch_start_context(db: Session, batch_id: int):
+    batch = db.get(Batch, batch_id)
+    if batch is None:
+        raise BusinessRuleError("BATCH_NOT_FOUND", "Batch does not exist")
+    if batch.status != "PLANNED":
+        raise BusinessRuleError("BATCH_NOT_PLANNED", "Only a planned batch can be started")
+    preview = services.preview_batch_production(db, batch)
+    lot_options = [
+        {
+            "lot": lot,
+            "ingredient": db.get(Ingredient, lot.ingredient_id),
+            "balance": services.lot_balance(db, lot.id),
+        }
+        for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all()
+    ]
+    edit_rows = []
+    for row in preview["rows"]:
+        base = {
+            "line": row["line"],
+            "ingredient": row["ingredient"],
+            "required": row["required"],
+            "unit": row["unit"],
+            "deferred": row["deferred"],
+        }
+        if row["deferred"]:
+            edit_rows.append({**base, "lot": None, "quantity": None})
+        elif row["allocations"]:
+            for entry in row["allocations"]:
+                edit_rows.append(
+                    {
+                        **base,
+                        "lot": entry["lot"],
+                        "quantity": entry["quantity"],
+                        "allocation_unit": entry["unit"],
+                    }
+                )
+        else:
+            edit_rows.append(
+                {
+                    **base,
+                    "lot": None,
+                    "quantity": row["missing"] or row["required"],
+                    "allocation_unit": row["ingredient"].unit if row["ingredient"] else row["unit"],
+                }
+            )
+    for index, row in enumerate(edit_rows):
+        row["index"] = index
+    return {
+        "batch": batch,
+        "beer": batch.beer,
+        "preview": preview,
+        "edit_rows": edit_rows,
+        "lot_options": lot_options,
+        "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
+        "selected_fermenter_id": batch.fermenter_id,
+    }
+
+
+@app.get("/batches/{batch_id}/start", include_in_schema=False)
+def batch_start_page(request: Request, batch_id: int, db: Session = Depends(get_db)):
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
+        "batch_start.html",
+        {"request": request, **batch_start_context(db, batch_id), "csrf_token": token},
+    )
+    return with_csrf_cookie(request, response)
+
+
+@app.post("/ui/batches/{batch_id}/start", include_in_schema=False, dependencies=[Depends(require_loopback)])
+async def start_batch_ui(request: Request, batch_id: int, db: Session = Depends(get_db)):
+    form = await request.form()
+    allocation_keys = sorted(
+        (key for key in form.keys() if key.startswith("allocation_lot_")),
+        key=lambda key: int(key.rsplit("_", 1)[1]),
+    )
+    review_submitted = bool(form.get("actual_volume_l") or form.get("fermenter_id") or allocation_keys)
     try:
-        services.start_batch(db, batch_id)
+        payload = None
+        if review_submitted:
+            validate_csrf(request, form.get("_csrf"))
+            allocations = []
+            for key in allocation_keys:
+                index = key.rsplit("_", 1)[1]
+                lot_id = parse_optional_int_form(form.get(key))
+                quantity = parse_optional_decimal_form(form.get(f"allocation_quantity_{index}"))
+                if lot_id is None or quantity is None:
+                    raise BusinessRuleError("INCOMPLETE_ALLOCATION", "Selecteer een lot en geef een hoeveelheid op")
+                allocations.append(
+                    BatchAllocationCreate(
+                        ingredient_lot_id=lot_id,
+                        quantity=quantity,
+                        addition_type=form.get(f"allocation_type_{index}", "MASH"),
+                    )
+                )
+            payload = BatchStartCreate(
+                actual_volume_l=parse_optional_decimal_form(form.get("actual_volume_l")),
+                fermenter_id=parse_optional_int_form(form.get("fermenter_id")),
+                allocations=allocations if allocation_keys else None,
+            )
+        batch, _ = services.start_batch(db, batch_id, payload)
     except BusinessRuleError as exc:
+        if review_submitted:
+            return templates.TemplateResponse(
+                "batch_start.html",
+                {
+                    "request": request,
+                    **batch_start_context(db, batch_id),
+                    "error": f"{exc.code}: {exc.message}",
+                    "csrf_token": ensure_csrf_token(request),
+                },
+                status_code=409,
+            )
         return templates.TemplateResponse(
             "batches.html",
             {"request": request, **batch_ui_context(db), "error": f"{exc.code}: {exc.message}"},
             status_code=409,
         )
+    if review_submitted:
+        return RedirectResponse(url=f"/reports/brouwaangifte?beer_id={batch.beer_id}", status_code=303)
     return RedirectResponse(url="/batches", status_code=303)
 
 
@@ -426,7 +545,7 @@ def create_batch_ui(
     batch_number: str = Form(...),
     beer_id: int | None = Form(None),
     beer_type_id: int | None = Form(None),
-    fermenter_id: int = Form(...),
+    fermenter_id: str | None = Form(None),
     planned_volume_hl: Decimal = Form(...),
     production_date: date = Form(...),
     mash_start_at: datetime | None = Form(None),
@@ -444,7 +563,7 @@ def create_batch_ui(
             BatchCreate(
                 batch_number=batch_number,
                 beer_id=selected_beer_id,
-                fermenter_id=fermenter_id,
+                fermenter_id=parse_optional_int_form(fermenter_id),
                 planned_volume_hl=planned_volume_hl,
                 production_date=production_date,
                 mash_start_at=mash_start_at,

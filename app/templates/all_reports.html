@@ -74,11 +74,11 @@
 </section>
 <section>
   <h2>6. Voorraadfiche eindproducten en uitslag tot verbruik</h2>
-  <table><thead><tr><th>Eindproductlot</th><th>Bier</th><th>Batch</th><th>Aantal</th><th>Volume per eenheid (l)</th><th>Status</th></tr></thead><tbody>
-  {% for row in finished_lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.lot.quantity }}</td><td>{{ row.lot.unit_volume_l }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
+  <table><thead><tr><th>Eindproductlot</th><th>Bier</th><th>Batch</th><th>Locatie</th><th>Aantal</th><th>Volume per eenheid (l)</th><th>Hergisting / bulk</th><th>Status</th></tr></thead><tbody>
+  {% for row in finished_lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.location.name if row.location else '—' }}</td><td>{{ row.lot.quantity }}</td><td>{{ row.lot.unit_volume_l }}</td><td>{{ 'Hergisting' if row.lot.hergisting else '—' }} / {{ 'Bulk' if row.lot.bulk else 'Verpakt' }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
   </tbody></table>
-  <table><thead><tr><th>Uitslagdatum</th><th>Eindproductlot</th><th>Bier</th><th>Aantal</th><th>Bestemming</th><th>Plato gemeten</th><th>Status</th></tr></thead><tbody>
-  {% for row in release_rows %}<tr><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '—' }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.release.quantity }}</td><td>{{ row.release.destination_country }}</td><td>{{ row.release.plato_measured }}</td><td>{{ row.release.status }}</td></tr>{% endfor %}
+  <table><thead><tr><th>Uitslagdatum</th><th>Eindproductlot</th><th>Bier</th><th>Locatie</th><th>Aantal</th><th>Volume (l)</th><th>Bestemming</th><th>Plato gemeten</th><th>Status</th></tr></thead><tbody>
+  {% for row in release_rows %}<tr><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '—' }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.location.name if row.location else '—' }}</td><td>{{ row.release.quantity }}</td><td>{{ row.release.quantity_l or (row.release.quantity * row.lot.unit_volume_l if row.lot else '') }}</td><td>{{ row.release.destination_country }}</td><td>{{ row.release.plato_measured }}</td><td>{{ row.release.status }}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section id="verliezen">

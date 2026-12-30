@@ -187,3 +187,42 @@ if (batchForm) {
   });
   updateBatchTimes();
 }
+
+const bottlingForm = document.querySelector("[data-bottling-form]");
+if (bottlingForm) {
+  const packaging = bottlingForm.querySelector("[data-packaging-select]");
+  const quantity = bottlingForm.querySelector("[data-bottling-quantity]");
+  const volume = bottlingForm.querySelector("[data-bottling-volume]");
+  const sugar = bottlingForm.querySelector("[data-sugar-quantity]");
+  const yeast = bottlingForm.querySelector("[data-yeast-quantity]");
+  const hergisting = bottlingForm.querySelector("[data-hergisting]");
+  const hergistingFields = bottlingForm.querySelector("[data-hergisting-fields]");
+  const bottleFields = [...bottlingForm.querySelectorAll("[data-bottle-fields]")];
+  let sugarManual = false;
+  let yeastManual = false;
+
+  const inputNumber = (value) => String(Number(value.toFixed(3)));
+  const updateBottling = () => {
+    const option = packaging.options[packaging.selectedIndex];
+    const unitVolume = Number(option?.dataset.unitVolume || 0);
+    const calculated = unitVolume * Number(quantity.value || 0);
+    volume.value = calculated > 0 ? inputNumber(calculated) : "";
+    if (!sugarManual) sugar.value = calculated > 0 ? inputNumber(calculated * 8) : "";
+    if (!yeastManual) yeast.value = calculated > 0 ? inputNumber((calculated * 25) / 500) : "";
+    hergistingFields.hidden = !hergisting.checked;
+    bottleFields.forEach((field) => {
+      field.closest("label").hidden = !packaging.value.startsWith("FLES");
+    });
+  };
+
+  packaging.addEventListener("change", updateBottling);
+  quantity.addEventListener("input", updateBottling);
+  hergisting.addEventListener("change", updateBottling);
+  sugar.addEventListener("input", () => {
+    sugarManual = true;
+  });
+  yeast.addEventListener("input", () => {
+    yeastManual = true;
+  });
+  updateBottling();
+}

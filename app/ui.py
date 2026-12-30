@@ -4,7 +4,7 @@ import re
 import secrets
 import time
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -43,11 +43,13 @@ from app.models import (
     Shipment,
     ShipmentLine,
     StockMovement,
+    StorageLocation,
     Supplier,
     TaxWarehouse,
 )
 from app.schemas import (
     BeerCreate,
+    BottlingAromaCreate,
     BasislijstLineCreate,
     BasislijstVersionCreate,
     BreweryCreate,
@@ -101,6 +103,15 @@ def parse_optional_int_form(value) -> int | None:
             status_code=422,
             detail="Ongeldige integerwaarde",
         ) from exc
+
+
+def parse_optional_decimal_form(value) -> Decimal | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        return Decimal(str(value).replace(",", "."))
+    except (InvalidOperation, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Ongeldige decimale waarde") from exc
 
 
 _CSRF_COOKIE = "brewfather_csrf"
@@ -232,24 +243,45 @@ def inventory_context(db: Session, query: str = "", page: int = 1):
     }
 
 
+def _current_batch_for_fermenter(db: Session, fermenter_id: int) -> Batch | None:
+    batches = db.query(Batch).order_by(Batch.id.desc()).all()
+    for batch in batches:
+        current = services.current_batch_fermenter(db, batch)
+        if current and current.id == fermenter_id:
+            return batch
+    return None
+
+
 def fermenter_context(db: Session):
-    rows = [
-        {
-            "fermenter": fermenter,
-            "volume": services.fermenter_volume(db, fermenter.id),
-        }
-        for fermenter in db.query(Fermenter).order_by(Fermenter.name).all()
-    ]
+    rows = []
+    for fermenter in db.query(Fermenter).order_by(Fermenter.name).all():
+        volume = services.fermenter_volume(db, fermenter.id)
+        capacity = services.dec(fermenter.capacity_l)
+        rows.append(
+            {
+                "fermenter": fermenter,
+                "volume": volume,
+                "volume_percent": float(volume / capacity * 100) if capacity else 0,
+                "current_batch": _current_batch_for_fermenter(db, fermenter.id),
+                "loss": services.fermenter_loss_statistics(db, fermenter.id),
+            }
+        )
     return {
         "fermenter_rows": rows,
         "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
         "warehouses": db.query(TaxWarehouse).order_by(TaxWarehouse.permit_number).all(),
         "batches": db.query(Batch).order_by(Batch.batch_number).all(),
         "transfers": db.query(FermenterTransfer).order_by(FermenterTransfer.id.desc()).all(),
+        "storage_locations": db.query(StorageLocation).order_by(StorageLocation.name).all(),
     }
 
 
-def finished_context(db: Session):
+def finished_context(
+    db: Session,
+    selected_batch_id: int | None = None,
+    selected_fermenter_id: int | None = None,
+    selected_packaging_code: str | None = None,
+):
     finished_rows = []
     for lot in db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all():
         finished_rows.append(
@@ -257,6 +289,7 @@ def finished_context(db: Session):
                 "lot": lot,
                 "batch": db.get(Batch, lot.batch_id),
                 "packaging": db.get(PackagingType, lot.packaging_type_id),
+                "location": db.get(StorageLocation, lot.storage_location_id) if lot.storage_location_id else None,
                 "balance": services.finished_lot_balance(db, lot.id),
             }
         )
@@ -266,17 +299,32 @@ def finished_context(db: Session):
             {
                 "release": release,
                 "lot": db.get(FinishedGoodLot, release.finished_good_lot_id),
+                "location": db.get(StorageLocation, release.storage_location_id) if release.storage_location_id else None,
                 "declaration": db.query(ExciseDeclaration)
                 .filter_by(release_for_consumption_id=release.id)
                 .first(),
             }
         )
+    ingredient_lots = [
+        {
+            "lot": lot,
+            "ingredient": db.get(Ingredient, lot.ingredient_id),
+            "balance": services.lot_balance(db, lot.id),
+        }
+        for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all()
+    ]
     return {
         "batches": db.query(Batch).order_by(Batch.batch_number).all(),
         "packaging_types": db.query(PackagingType).order_by(PackagingType.name).all(),
+        "packaging_options": services.bottling_packaging_options(db),
+        "storage_locations": db.query(StorageLocation).order_by(StorageLocation.name).all(),
+        "ingredient_lots": ingredient_lots,
         "finished_rows": finished_rows,
         "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all(),
         "release_rows": release_rows,
+        "selected_batch_id": selected_batch_id,
+        "selected_fermenter_id": selected_fermenter_id,
+        "selected_packaging_code": selected_packaging_code,
     }
 
 
@@ -346,6 +394,7 @@ def _finished_lot_details(db: Session, lot: FinishedGoodLot) -> dict:
         "batch": batch,
         "beer": batch.beer if batch else None,
         "packaging": db.get(PackagingType, lot.packaging_type_id),
+        "location": db.get(StorageLocation, lot.storage_location_id) if lot.storage_location_id else None,
     }
 
 
@@ -357,6 +406,7 @@ def _release_details(db: Session, release: ReleaseForConsumption) -> dict:
         "lot": lot,
         "batch": batch,
         "beer": batch.beer if batch else None,
+        "location": db.get(StorageLocation, release.storage_location_id) if release.storage_location_id else None,
     }
 
 
@@ -384,7 +434,11 @@ def _movement_details(db: Session, movement: StockMovement) -> dict:
         "ingredient": ingredient,
         "finished_lot": finished_lot,
         "batch": batch,
-        "item_name": ingredient.name if ingredient else (beer.name if beer else ""),
+        "item_name": (
+            "WIP-verlies"
+            if movement.type == "WIP_LOSS"
+            else (ingredient.name if ingredient else (beer.name if beer else ""))
+        ),
     }
 
 
@@ -395,6 +449,7 @@ def reports_context(db: Session):
         row
         for row in movement_rows
         if row["finished_lot"] is not None
+        or row["movement"].type == "WIP_LOSS"
         or (row["ingredient"] is not None and row["ingredient"].fermentable)
     ]
     return {
@@ -583,7 +638,7 @@ def brew_declaration_context(db: Session, beer_id: int | None = None, batch_id: 
         {
             "batch": batch,
             "beer": db.get(Beer, batch.beer_id),
-            "fermenter": db.get(Fermenter, batch.fermenter_id),
+            "fermenter": db.get(Fermenter, batch.fermenter_id) if batch.fermenter_id else None,
         }
         for batch in db.query(Batch)
         .filter(Batch.status == "PLANNED", Batch.production_date >= date.today())
@@ -616,7 +671,14 @@ def losses_context(db: Session):
         }
         for loss in db.query(LossEvent).order_by(LossEvent.reported_at.desc(), LossEvent.id.desc()).all()
     ]
-    return {"loss_rows": rows}
+    fermenter_stats = [
+        {
+            "fermenter": fermenter,
+            **services.fermenter_loss_statistics(db, fermenter.id),
+        }
+        for fermenter in db.query(Fermenter).order_by(Fermenter.name).all()
+    ]
+    return {"loss_rows": rows, "fermenter_stats": fermenter_stats}
 
 
 def error_page(template: str, request: Request, db: Session, exc: BusinessRuleError, context_func, **kwargs):
@@ -815,9 +877,12 @@ def receive_ingredient_lot_ui(
 
 @router.get("/fermenters", include_in_schema=False)
 def fermenters_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
-    return templates.TemplateResponse(
-        "fermenters.html", {"request": request, **fermenter_context(db), "error": error}
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
+        "fermenters.html",
+        {"request": request, **fermenter_context(db), "error": error, "csrf_token": token},
     )
+    return with_csrf_cookie(request, response)
 
 
 @router.post("/ui/fermenters", include_in_schema=False)
@@ -847,25 +912,31 @@ def create_fermenter_ui(
         return error_page("fermenters.html", request, db, exc, fermenter_context)
 
 
-@router.post("/ui/transfers", include_in_schema=False)
+@router.post("/ui/transfers", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_transfer_ui(
     request: Request,
     batch_id: int = Form(...),
     type: str = Form(...),
-    from_fermenter_id: int | None = Form(None),
-    to_fermenter_id: int | None = Form(None),
+    from_fermenter_id: str | None = Form(None),
+    to_fermenter_id: str | None = Form(None),
     volume_l: Decimal = Form(...),
+    tank_outcome: str = Form("REMAIN"),
+    csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
+    validate_csrf(request, csrf_token)
+    from_id = parse_optional_int_form(from_fermenter_id)
+    to_id = parse_optional_int_form(to_fermenter_id)
     try:
         services.create_transfer(
             db,
             FermenterTransferCreate(
                 batch_id=batch_id,
                 type=type,
-                from_fermenter_id=from_fermenter_id,
-                to_fermenter_id=to_fermenter_id,
+                from_fermenter_id=from_id,
+                to_fermenter_id=to_id,
                 volume_l=volume_l,
+                tank_outcome=tank_outcome,
             ),
         )
         return RedirectResponse(url="/fermenters?section=wip", status_code=303)
@@ -873,23 +944,27 @@ def create_transfer_ui(
         return error_page("fermenters.html", request, db, exc, fermenter_context)
 
 
-@router.post("/ui/wip-loss", include_in_schema=False)
+@router.post("/ui/wip-loss", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_wip_loss_ui(
     request: Request,
     batch_id: int = Form(...),
     fermenter_id: int = Form(...),
-    quantity_l: Decimal = Form(...),
+    quantity_l: str | None = Form(None),
+    measured_volume_l: str | None = Form(None),
     reason: str = Form(...),
     reported_by: str = Form(...),
+    csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
+    validate_csrf(request, csrf_token)
     try:
         services.create_wip_loss(
             db,
             WipLossCreate(
                 batch_id=batch_id,
                 fermenter_id=fermenter_id,
-                quantity_l=quantity_l,
+                quantity_l=parse_optional_decimal_form(quantity_l),
+                measured_volume_l=parse_optional_decimal_form(measured_volume_l),
                 reason=reason,
                 reported_by=reported_by,
             ),
@@ -899,32 +974,106 @@ def create_wip_loss_ui(
         return error_page("fermenters.html", request, db, exc, fermenter_context)
 
 
+@router.post(
+    "/ui/fermenters/{fermenter_id}/maintenance",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def update_fermenter_maintenance_ui(
+    request: Request,
+    fermenter_id: int,
+    cip_status: str = Form("NO_CHANGE"),
+    disinfection_status: str = Form("NO_CHANGE"),
+    csrf_token: str | None = Form(None, alias="_csrf"),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf_token)
+    try:
+        services.update_fermenter_maintenance(db, fermenter_id, cip_status, disinfection_status)
+    except BusinessRuleError as exc:
+        return error_page("fermenters.html", request, db, exc, fermenter_context)
+    return RedirectResponse(url="/fermenters?section=overview", status_code=303)
+
+
 @router.get("/finished-goods", include_in_schema=False)
-def finished_goods_page(request: Request, db: Session = Depends(get_db), error: str | None = None):
-    return templates.TemplateResponse(
-        "finished_good.html", {"request": request, **finished_context(db), "error": error}
+def finished_goods_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    error: str | None = None,
+    batch_id: int | None = None,
+    fermenter_id: int | None = None,
+    packaging_code: str | None = None,
+):
+    token = ensure_csrf_token(request)
+    response = templates.TemplateResponse(
+        "finished_good.html",
+        {
+            "request": request,
+            **finished_context(db, batch_id, fermenter_id, packaging_code),
+            "error": error,
+            "csrf_token": token,
+        },
     )
+    return with_csrf_cookie(request, response)
 
 
-@router.post("/ui/finished-goods", include_in_schema=False)
+@router.post("/ui/finished-goods", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_finished_good_ui(
     request: Request,
     batch_id: int = Form(...),
-    packaging_type_id: int = Form(...),
-    lot_code: str = Form(...),
-    quantity: int = Form(...),
+    packaging_type_id: str | None = Form(None),
+    packaging_code: str | None = Form(None),
+    lot_code: str | None = Form(None),
+    quantity: str | None = Form(None),
+    volume_l: str | None = Form(None),
     recognition_reference: str | None = Form(None),
+    hergisting: bool = Form(False),
+    sugar_quantity_g: str | None = Form(None),
+    yeast_quantity_g: str | None = Form(None),
+    bottle_lot_id: str | None = Form(None),
+    cap_lot_id: str | None = Form(None),
+    sugar_lot_id: str | None = Form(None),
+    yeast_lot_id: str | None = Form(None),
+    aroma_lot_id: str | None = Form(None),
+    aroma_quantity_g: str | None = Form(None),
+    tank_outcome: str = Form("REMAIN"),
+    storage_location_id: str | None = Form(None),
+    bulk: bool = Form(False),
+    manage_stock: bool = Form(True),
+    csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
+    validate_csrf(request, csrf_token)
     try:
+        aroma_lot = parse_optional_int_form(aroma_lot_id)
+        aroma_quantity = parse_optional_decimal_form(aroma_quantity_g)
+        aromas = []
+        if aroma_lot is not None or aroma_quantity is not None:
+            if aroma_quantity is None:
+                raise BusinessRuleError("AROMA_QUANTITY_REQUIRED", "Geef de hoeveelheid aroma in grammen op")
+            aromas.append(BottlingAromaCreate(ingredient_lot_id=aroma_lot, quantity_g=aroma_quantity))
         services.create_finished_good_lot(
             db,
             FinishedGoodLotCreate(
                 batch_id=batch_id,
-                packaging_type_id=packaging_type_id,
-                lot_code=lot_code,
-                quantity=quantity,
+                packaging_type_id=parse_optional_int_form(packaging_type_id),
+                packaging_code=packaging_code or None,
+                lot_code=lot_code or None,
+                quantity=parse_optional_int_form(quantity),
+                volume_l=parse_optional_decimal_form(volume_l),
                 recognition_reference=recognition_reference,
+                hergisting=hergisting,
+                sugar_quantity_g=parse_optional_decimal_form(sugar_quantity_g),
+                yeast_quantity_g=parse_optional_decimal_form(yeast_quantity_g),
+                aromas=aromas,
+                bottle_lot_id=parse_optional_int_form(bottle_lot_id),
+                cap_lot_id=parse_optional_int_form(cap_lot_id),
+                sugar_lot_id=parse_optional_int_form(sugar_lot_id),
+                yeast_lot_id=parse_optional_int_form(yeast_lot_id),
+                tank_outcome=tank_outcome,
+                storage_location_id=parse_optional_int_form(storage_location_id),
+                bulk=bulk,
+                manage_stock=manage_stock,
             ),
         )
         return RedirectResponse(url="/finished-goods?section=lots", status_code=303)
@@ -932,23 +1081,29 @@ def create_finished_good_ui(
         return error_page("finished_good.html", request, db, exc, finished_context)
 
 
-@router.post("/ui/releases", include_in_schema=False)
+@router.post("/ui/releases", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_release_ui(
     request: Request,
     finished_good_lot_id: int = Form(...),
     release_date: date = Form(...),
-    quantity: int = Form(...),
-    plato: Decimal | None = Form(None),
+    quantity: str | None = Form(None),
+    quantity_l: str | None = Form(None),
+    bulk: bool = Form(False),
+    plato: str | None = Form(None),
+    csrf_token: str | None = Form(None, alias="_csrf"),
     db: Session = Depends(get_db),
 ):
+    validate_csrf(request, csrf_token)
     try:
         services.create_release(
             db,
             ReleaseCreate(
                 finished_good_lot_id=finished_good_lot_id,
                 release_date=release_date,
-                quantity=quantity,
-                plato=plato,
+                quantity=parse_optional_int_form(quantity),
+                quantity_l=parse_optional_decimal_form(quantity_l),
+                bulk=bulk,
+                plato=parse_optional_decimal_form(plato),
             ),
         )
         return RedirectResponse(url="/finished-goods?section=releases", status_code=303)

@@ -935,6 +935,106 @@ ol {
   }
 }
 
+.tank-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 1rem 0 2rem;
+}
+
+.tank-card {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow);
+}
+
+.tank-card h3 {
+  margin-top: 0;
+  font-size: 1.05rem;
+}
+
+.tank-gauge {
+  height: 0.65rem;
+  margin: 0.75rem 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-surface-alt);
+}
+
+.tank-gauge span {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+}
+
+.tank-status,
+.tank-actions {
+  font-size: 0.82rem;
+}
+
+.tank-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.75rem 0;
+}
+
+.tank-actions .button {
+  padding: 0.35rem 0.5rem;
+  font-size: 0.78rem;
+}
+
+.tank-maintenance summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-size: 0.82rem;
+}
+
+.tank-maintenance form {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1rem;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.checkbox-label input {
+  width: auto;
+}
+
+@media (max-width: 1200px) {
+  .tank-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 800px) {
+  .tank-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .tank-grid,
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media print {
   .app-shell {
     display: block;

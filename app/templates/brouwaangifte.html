@@ -24,16 +24,17 @@
   <p class="muted">Deze tabel wordt automatisch uit de batchplanning gevuld. Een PDF voor een bier bevat alleen de geplande batches van die biernaam.</p>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>Batch</th><th>Naam bier</th><th>Geplande datum</th><th>Volume hl</th><th>Gistvat</th><th>PDF</th></tr></thead>
+      <thead><tr><th>Batch</th><th>Naam bier</th><th>Geplande datum</th><th>Volume hl</th><th>Gistvat</th><th>PDF</th><th>Brouwdag</th></tr></thead>
       <tbody>
       {% for row in planned_rows %}<tr>
         <td>{{ row.batch.batch_number }}</td>
         <td>{{ row.beer.name if row.beer else row.batch.beer_id }}</td>
         <td>{{ row.batch.production_date }}</td>
         <td>{{ row.batch.planned_volume_hl }}</td>
-        <td>{{ row.fermenter.name if row.fermenter else row.batch.fermenter_id }}</td>
+        <td>{{ row.fermenter.name if row.fermenter else (row.batch.fermenter_id or 'Nog te kiezen') }}</td>
         <td>{% if row.beer %}<a href="/reports/brouwaangifte/pdf?beer_id={{ row.beer.id }}">Download</a>{% else %}—{% endif %}</td>
-      </tr>{% else %}<tr><td colspan="6">Nog geen toekomstige batches gepland.</td></tr>{% endfor %}
+        <td><a class="button" href="/batches/{{ row.batch.id }}/start">Brouwen</a></td>
+      </tr>{% else %}<tr><td colspan="7">Nog geen toekomstige batches gepland.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

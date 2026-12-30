@@ -8,6 +8,12 @@
   <button type="button" onclick="window.print()">Afdrukken</button>
 </div>
 <section>
+  <h2>Gemiddeld verlies per gistvat</h2>
+  <table><thead><tr><th>Gistvat</th><th>Totaal (l)</th><th>Aantal registraties</th><th>Gemiddeld per batch (l)</th><th>Gemiddeld per registratie (l)</th></tr></thead><tbody>
+  {% for row in fermenter_stats %}<tr><td>{{ row.fermenter.name }}</td><td>{{ row.total_l }}</td><td>{{ row.events }}</td><td>{{ row.average_per_batch_l }}</td><td>{{ row.average_per_event_l }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
   <h2>Verliezenregistratie</h2>
   <div class="table-scroll">
     <table>

@@ -4,60 +4,140 @@
 {% set section = request.query_params.get('section', 'all') %}
 <nav class="section-tabs" aria-label="Eindproducten secties">
   <a href="/finished-goods?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
-  <a href="/finished-goods?section=lots" {% if section == 'lots' %}class="active" aria-current="page"{% endif %}>Lot aanmaken</a>
+  <a href="/finished-goods?section=lots" {% if section == 'lots' %}class="active" aria-current="page"{% endif %}>Bottelen</a>
+  <a href="/finished-goods?section=entrepot" {% if section == 'entrepot' %}class="active" aria-current="page"{% endif %}>Bulk naar entrepot</a>
   <a href="/finished-goods?section=releases" {% if section == 'releases' %}class="active" aria-current="page"{% endif %}>Uitslag en AC4</a>
 </nav>
-<h1>Eindproducten en AC4</h1>
+<h1>Eindproducten, entrepot en AC4</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if section in ['all', 'lots'] %}
-<form method="post" action="/ui/finished-goods">
-  <h2>Eindproductlot aanmaken</h2>
+<form method="post" action="/ui/finished-goods" data-bottling-form>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="manage_stock" value="true">
+  <h2>Bottelen of vaten vullen</h2>
+  <p class="muted">Verpakkingen staan niet in het recept en worden pas hier gekozen. Bij hergisting worden suiker en bottelgist afgeschreven, ook bij een vat.</p>
   <label>Batch
-    <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}</select>
+    <select name="batch_id" required>
+      {% for batch in batches %}<option value="{{ batch.id }}" {% if selected_batch_id == batch.id %}selected{% endif %}>{{ batch.batch_number }} — {{ batch.beer.name if batch.beer else '' }}</option>{% endfor %}
+    </select>
   </label>
   <label>Verpakking
-    <select name="packaging_type_id" required>{% for packaging in packaging_types %}<option value="{{ packaging.id }}">{{ packaging.name }} ({{ packaging.unit_volume_l }} l)</option>{% endfor %}</select>
+    <select name="packaging_code" required data-packaging-select>
+      {% for option in packaging_options %}<option value="{{ option.code }}" data-unit-volume="{{ option.unit_volume_l }}" {% if selected_packaging_code == option.code %}selected{% endif %}>{{ option.name }} ({{ option.unit_volume_l }} l)</option>{% endfor %}
+    </select>
   </label>
+  <div class="form-grid">
+    <label>Aantal verpakkingen <input name="quantity" type="number" min="1" step="1" required data-bottling-quantity></label>
+    <label>Bottelvolume (l) <input name="volume_l" type="number" step="0.001" readonly data-bottling-volume></label>
+  </div>
   <label>Lotnummer <input name="lot_code" required></label>
-  <label>Aantal <input name="quantity" type="number" min="1" required></label>
   <label>Erkenningsreferentie herbruikbare verpakking <input name="recognition_reference"></label>
-  <button type="submit">Eindproductlot aanmaken</button>
+  <label>Tank na bottelen
+    <select name="tank_outcome" required><option value="REMAIN">Er blijft bier achter</option><option value="EMPTY">Tank wordt leeg gemaakt</option></select>
+  </label>
+  <label>Opslaglocatie
+    <select name="storage_location_id"><option value="">Automatisch Entrepot</option>{% for location in storage_locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select>
+  </label>
+  <label class="checkbox-label"><input name="hergisting" type="checkbox" value="true" data-hergisting> Hergisting ja</label>
+  <div data-hergisting-fields hidden>
+    <div class="form-grid">
+      <label>Suiker (g) <input name="sugar_quantity_g" type="number" min="0" step="any" data-sugar-quantity></label>
+      <label>Bottelgist (g) <input name="yeast_quantity_g" type="number" min="0" step="any" data-yeast-quantity></label>
+    </div>
+    <p class="muted">Standaard: 8 g suiker per liter en 25 g bottelgist per 500 l. Pas de hoeveelheden desgewenst aan.</p>
+  </div>
+  <details>
+    <summary>Specifieke lots voor verpakking en hergisting selecteren</summary>
+    <div class="form-grid">
+      <label>Fles (optioneel)
+        <select name="bottle_lot_id" data-bottle-fields><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+      </label>
+      <label>Kroonkurk (optioneel)
+        <select name="cap_lot_id" data-bottle-fields><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+      </label>
+      <label>Suikerlot (optioneel)
+        <select name="sugar_lot_id"><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+      </label>
+      <label>Gistlot (optioneel)
+        <select name="yeast_lot_id"><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+      </label>
+      <label>Aroma (g, optioneel) <input name="aroma_quantity_g" type="number" min="0" step="any"></label>
+      <label>Aromalot (optioneel)
+        <select name="aroma_lot_id"><option value="">Automatisch of kies een lot</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+      </label>
+    </div>
+  </details>
+  <button type="submit">Bottelen registreren</button>
+</form>
+{% endif %}
+{% if section == 'entrepot' %}
+<form method="post" action="/ui/finished-goods" data-bulk-form>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="bulk" value="true">
+  <input type="hidden" name="manage_stock" value="false">
+  <h2>Bulkbier naar de entrepot registreren</h2>
+  <label>Batch / bron <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}</select></label>
+  <label>Volume (l) <input name="volume_l" type="number" min="0.001" step="0.001" required></label>
+  <label>Lotnummer <input name="lot_code" required></label>
+  <label>Entrepotlocatie
+    <select name="storage_location_id"><option value="">Automatisch Entrepot</option>{% for location in storage_locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select>
+  </label>
+  <button type="submit">Bulk registreren in de entrepot</button>
 </form>
 {% endif %}
 {% if section in ['all', 'releases'] %}
-<form method="post" action="/ui/releases">
-  <h2>Uitslag tot verbruik registreren</h2>
-  <label>Eindproductlot
-    <select name="finished_good_lot_id" required>{% for lot in finished_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }}</option>{% endfor %}</select>
-  </label>
-  <label>Datum <input name="release_date" type="date" required></label>
-  <label>Aantal <input name="quantity" type="number" min="1" required></label>
-  <label>Gemeten Plato <input name="plato" type="number" step="0.01"></label>
-  <button type="submit">Uitslag en AC4 aanmaken</button>
-</form>
+<section>
+  <h2>Verpakte uitslag en AC4</h2>
+  <form method="post" action="/ui/releases">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="bulk" value="false">
+    <label>Eindproductlot
+      <select name="finished_good_lot_id" required>{% for lot in finished_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }} — {{ lot.quantity }} stuks</option>{% endfor %}</select>
+    </label>
+    <label>Datum <input name="release_date" type="date" required></label>
+    <label>Aantal <input name="quantity" type="number" min="1" step="1" required></label>
+    <label>Gemeten Plato <input name="plato" type="number" step="0.01"></label>
+    <button type="submit">Uitslag en AC4 aanmaken</button>
+  </form>
+</section>
+<section>
+  <h2>Bulkuitslag uit de entrepot en AC4</h2>
+  <form method="post" action="/ui/releases">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="bulk" value="true">
+    <label>Bulk-eindproductlot
+      <select name="finished_good_lot_id" required>{% for lot in finished_lots %}{% if lot.bulk %}<option value="{{ lot.id }}">{{ lot.lot_code }} — {{ lot.unit_volume_l }} l</option>{% endif %}{% endfor %}</select>
+    </label>
+    <label>Datum <input name="release_date" type="date" required></label>
+    <label>Volume (l) <input name="quantity_l" type="number" min="0.001" step="0.001" required></label>
+    <label>Gemeten Plato <input name="plato" type="number" step="0.01"></label>
+    <button type="submit">Bulkuitslag en AC4 aanmaken</button>
+  </form>
+</section>
 {% endif %}
 {% if section == 'overview' %}
 <div class="cards workflow-actions">
-  <div class="card"><strong>Lot aanmaken</strong><p class="muted">Een eindproductlot aan een batch en verpakking koppelen.</p><a href="/finished-goods?section=lots">Lot aanmaken</a></div>
-  <div class="card"><strong>Uitslag en AC4</strong><p class="muted">Uitslag tot verbruik en accijnsvoorbereiding.</p><a href="/finished-goods?section=releases">Uitslag registreren</a></div>
+  <div class="card"><strong>Bottelen</strong><p class="muted">Fles, vat en hergisting kiezen.</p><a href="/finished-goods?section=lots">Bottelen openen</a></div>
+  <div class="card"><strong>Entrepot</strong><p class="muted">Bulkbier en verpakte lots volgen.</p><a href="/finished-goods?section=entrepot">Bulk registreren</a></div>
+  <div class="card"><strong>Uitslag en AC4</strong><p class="muted">Verpakte en bulkuitname vanuit de entrepot.</p><a href="/finished-goods?section=releases">Uitslag registreren</a></div>
 </div>
 {% endif %}
-{% if section in ['all', 'overview', 'lots'] %}
-<h2>Eindproductlots</h2>
-<table>
-  <thead><tr><th>Lot</th><th>Batch</th><th>Verpakking</th><th>Aantal</th><th>Saldo (l)</th></tr></thead>
+{% if section in ['all', 'overview', 'lots', 'entrepot'] %}
+<h2>Eindproductlots en entrepot</h2>
+<div class="table-scroll"><table>
+  <thead><tr><th>Lot</th><th>Batch</th><th>Verpakking</th><th>Locatie</th><th>Aantal / volume</th><th>Hergisting</th><th>Saldo (l)</th></tr></thead>
   <tbody>
-  {% for row in finished_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.batch.batch_number if row.batch else '' }}</td><td>{{ row.packaging.name if row.packaging else '' }}</td><td>{{ row.lot.quantity }}</td><td>{{ row.balance }}</td></tr>{% endfor %}
+  {% for row in finished_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.batch.batch_number if row.batch else '' }}</td><td>{{ row.packaging.name if row.packaging else '' }}{% if row.lot.bulk %} (bulk){% endif %}</td><td>{{ row.location.name if row.location else '—' }}</td><td>{{ row.lot.quantity }}{% if row.lot.bulk %} / {{ row.lot.unit_volume_l }} l{% endif %}</td><td>{{ 'Ja' if row.lot.hergisting else 'Nee' }}</td><td>{{ row.balance }}</td></tr>{% endfor %}
   </tbody>
-</table>
+</table></div>
 {% endif %}
 {% if section in ['all', 'overview', 'releases'] %}
 <h2>Uitslagen en AC4</h2>
-<table>
-  <thead><tr><th>Uitslag</th><th>Datum</th><th>Lot</th><th>AC4-status</th><th>Totaal</th><th>Deadline</th><th>Rapport</th></tr></thead>
+<div class="table-scroll"><table>
+  <thead><tr><th>Uitslag</th><th>Datum</th><th>Lot</th><th>Locatie</th><th>Volume (l)</th><th>AC4-status</th><th>Totaal</th><th>Rapport</th></tr></thead>
   <tbody>
-  {% for row in release_rows %}<tr><td>{{ row.release.id }}</td><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '' }}</td><td>{{ row.declaration.status if row.declaration else 'geen' }}</td><td>{{ row.declaration.total_amount if row.declaration else '' }}</td><td>{{ row.declaration.payment_due_date if row.declaration else '' }}</td><td>{% if row.declaration %}<a href="/reports/ac4?declaration_id={{ row.declaration.id }}">Openen</a>{% endif %}</td></tr>{% endfor %}
+  {% for row in release_rows %}<tr><td>{{ row.release.id }}</td><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '' }}</td><td>{{ row.location.name if row.location else '—' }}</td><td>{{ row.release.quantity_l or (row.release.quantity * row.lot.unit_volume_l if row.lot else '') }}</td><td>{{ row.declaration.status if row.declaration else 'geen' }}</td><td>{{ row.declaration.total_amount if row.declaration else '' }}</td><td>{% if row.declaration %}<a href="/reports/ac4?declaration_id={{ row.declaration.id }}">Openen</a>{% endif %}</td></tr>{% endfor %}
   </tbody>
-</table>
+</table></div>
 {% endif %}
 {% endblock %}

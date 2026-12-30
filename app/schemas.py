@@ -168,12 +168,21 @@ class IngredientLotCreate(BaseSchema):
     invoice_line_id: int | None = None
 
 
+class BatchAllocationCreate(BaseSchema):
+    ingredient_lot_id: int
+    quantity: Decimal
+    unit: str | None = None
+    addition_type: str = "MASH"
+
+
 class BatchCreate(BaseSchema):
     batch_number: str
     beer_id: int = Field(validation_alias=AliasChoices("beer_id", "beer_type_id"))
     basislijst_version_id: int | None = None
-    fermenter_id: int
+    fermenter_id: int | None = None
     planned_volume_hl: Decimal
+    actual_volume_l: Decimal | None = None
+    allocations: list[BatchAllocationCreate] | None = None
     production_date: date
     mash_start_at: datetime | None = None
     wort_at: datetime | None = None
@@ -190,6 +199,12 @@ class BatchCreate(BaseSchema):
         return self
 
 
+class BatchStartCreate(BaseSchema):
+    actual_volume_l: Decimal | None = None
+    fermenter_id: int | None = None
+    allocations: list[BatchAllocationCreate] | None = None
+
+
 class FermenterTransferCreate(BaseSchema):
     batch_id: int | None = None
     type: str
@@ -198,21 +213,43 @@ class FermenterTransferCreate(BaseSchema):
     volume_l: Decimal
     occurred_at: datetime | None = None
     finished_good_lot_id: int | None = None
+    tank_outcome: str = "REMAIN"
     reference: str | None = None
+
+
+class BottlingAromaCreate(BaseSchema):
+    ingredient_lot_id: int | None = None
+    quantity_g: Decimal
 
 
 class FinishedGoodLotCreate(BaseSchema):
     batch_id: int
-    packaging_type_id: int
-    lot_code: str
-    quantity: int
+    packaging_type_id: int | None = None
+    packaging_code: str | None = None
+    lot_code: str | None = None
+    quantity: int | None = None
+    volume_l: Decimal | None = None
     recognition_reference: str | None = None
+    hergisting: bool = False
+    sugar_quantity_g: Decimal | None = None
+    yeast_quantity_g: Decimal | None = None
+    aromas: list[BottlingAromaCreate] = Field(default_factory=list)
+    bottle_lot_id: int | None = None
+    cap_lot_id: int | None = None
+    sugar_lot_id: int | None = None
+    yeast_lot_id: int | None = None
+    tank_outcome: str = "REMAIN"
+    storage_location_id: int | None = None
+    bulk: bool = False
+    manage_stock: bool = False
 
 
 class ReleaseCreate(BaseSchema):
     finished_good_lot_id: int
     release_date: date
-    quantity: int
+    quantity: int | None = None
+    quantity_l: Decimal | None = None
+    bulk: bool = False
     destination_country: str = "BE"
     plato: Decimal | None = None
 
@@ -220,7 +257,8 @@ class ReleaseCreate(BaseSchema):
 class WipLossCreate(BaseSchema):
     batch_id: int | None = None
     fermenter_id: int
-    quantity_l: Decimal
+    quantity_l: Decimal | None = None
+    measured_volume_l: Decimal | None = None
     reason: str
     reported_by: str
     occurred_at: datetime | None = None

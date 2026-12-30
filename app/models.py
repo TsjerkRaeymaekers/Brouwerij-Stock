@@ -84,6 +84,10 @@ class Fermenter(Base):
     capacity_l = Column(Numeric(14, 3), nullable=False)
     headspace_percent = Column(Numeric(5, 2), nullable=False, default=30)
     serial_number = Column(String(100))
+    cip_required = Column(Boolean, nullable=False, default=False)
+    cip_completed_at = Column(DateTime(timezone=True))
+    disinfected_at = Column(DateTime(timezone=True))
+    last_emptied_at = Column(DateTime(timezone=True))
 
 
 class Equipment(Base):
@@ -152,6 +156,7 @@ class IngredientLot(Base):
     incoming_document_id = Column(ForeignKey("incoming_documents.id"))
     lot_code = Column(String(100), nullable=False)
     expiry_date = Column(Date)
+    received_at = Column(DateTime(timezone=True))
     status = Column(String(30), nullable=False, default="ACTIVE")
     incoming_document = relationship("IncomingDocument", back_populates="lots")
 
@@ -242,12 +247,14 @@ class Batch(Base):
     beer_id = Column("beer_type_id", ForeignKey("beer_types.id"), nullable=False)
     beer_type_id = synonym("beer_id")
     basislijst_version_id = Column(ForeignKey("basislijst_versions.id"), nullable=False)
-    fermenter_id = Column(ForeignKey("fermenters.id"), nullable=False)
+    fermenter_id = Column(ForeignKey("fermenters.id"), nullable=True)
     planned_volume_hl = Column(Numeric(14, 3), nullable=False)
+    actual_volume_l = Column(Numeric(14, 3))
     production_date = Column(Date, nullable=False)
     mash_start_at = Column(DateTime(timezone=True))
     wort_at = Column(DateTime(timezone=True))
     production_end_at = Column(DateTime(timezone=True))
+    production_started_at = Column(DateTime(timezone=True))
     remarks = Column(Text)
     status = Column(String(30), nullable=False, default="DRAFT")
     final_plato = Column(Numeric(5, 2))
@@ -290,6 +297,7 @@ class FermenterTransfer(Base):
     volume_l = Column(Numeric(14, 3), nullable=False)
     occurred_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     finished_good_lot_id = Column(ForeignKey("finished_good_lots.id"))
+    tank_outcome = Column(String(20), nullable=False, default="REMAIN")
     reference = Column(String(200))
     batch = relationship("Batch", back_populates="transfers")
 
@@ -317,11 +325,15 @@ class FinishedGoodLot(Base):
     id = Column(Integer, primary_key=True)
     batch_id = Column(ForeignKey("batches.id"), nullable=False)
     packaging_type_id = Column(ForeignKey("packaging_types.id"), nullable=False)
+    storage_location_id = Column(ForeignKey("storage_locations.id"))
     lot_code = Column(String(100), nullable=False, unique=True)
     quantity = Column(Integer, nullable=False)
     unit_volume_l = Column(Numeric(14, 3), nullable=False)
     recognition_reference = Column(String(200))
     status = Column(String(30), nullable=False, default="AVAILABLE")
+    tank_outcome = Column(String(20), nullable=False, default="REMAIN")
+    hergisting = Column(Boolean, nullable=False, default=False)
+    bulk = Column(Boolean, nullable=False, default=False)
     produced_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -329,8 +341,11 @@ class ReleaseForConsumption(Base):
     __tablename__ = "release_for_consumptions"
     id = Column(Integer, primary_key=True)
     finished_good_lot_id = Column(ForeignKey("finished_good_lots.id"), nullable=False)
+    storage_location_id = Column(ForeignKey("storage_locations.id"))
     release_date = Column(Date, nullable=False)
     quantity = Column(Integer, nullable=False)
+    quantity_l = Column(Numeric(14, 3))
+    bulk = Column(Boolean, nullable=False, default=False)
     destination_country = Column(String(2), nullable=False, default="BE")
     plato_measured = Column(Numeric(5, 2), nullable=False)
     status = Column(String(30), nullable=False, default="READY")
@@ -410,7 +425,9 @@ class StockMovement(Base):
     __table_args__ = (
         CheckConstraint(
             "(ingredient_lot_id IS NOT NULL AND finished_good_lot_id IS NULL) OR "
-            "(ingredient_lot_id IS NULL AND finished_good_lot_id IS NOT NULL)",
+            "(ingredient_lot_id IS NULL AND finished_good_lot_id IS NOT NULL) OR "
+            "(type = 'WIP_LOSS' AND batch_id IS NOT NULL AND ingredient_lot_id IS NULL "
+            "AND finished_good_lot_id IS NULL)",
             name="ck_stock_movement_subject",
         ),
     )

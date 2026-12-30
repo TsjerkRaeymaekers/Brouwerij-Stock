@@ -3,9 +3,9 @@
 {% block content %}
 {% set section = request.query_params.get('section', 'all') %}
 <nav class="section-tabs" aria-label="Gistvaten secties">
-  <a href="/fermenters?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Overzicht</a>
+  <a href="/fermenters?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Tankoverzicht</a>
   <a href="/fermenters?section=fermenters" {% if section == 'fermenters' %}class="active" aria-current="page"{% endif %}>Gistvat toevoegen</a>
-  <a href="/fermenters?section=wip" {% if section == 'wip' %}class="active" aria-current="page"{% endif %}>WIP acties</a>
+  <a href="/fermenters?section=wip" {% if section == 'wip' %}class="active" aria-current="page"{% endif %}>Transfer en verlies</a>
 </nav>
 <h1>Gistvaten en WIP</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
@@ -25,61 +25,111 @@
 </form>
 {% endif %}
 {% if section in ['all', 'overview', 'fermenters'] %}
-<h2>Huidige volumes</h2>
-<table>
-  <thead><tr><th>Gistvat</th><th>Volume (l)</th><th>Capaciteit (l)</th></tr></thead>
-  <tbody>
-  {% for row in fermenter_rows %}<tr><td>{{ row.fermenter.name }}</td><td>{{ row.volume }}</td><td>{{ row.fermenter.capacity_l }}</td></tr>{% endfor %}
-  </tbody>
-</table>
+<h2>Tankoverzicht</h2>
+<div class="tank-grid">
+  {% for row in fermenter_rows %}
+  {% set tank = row.fermenter %}
+  <article class="tank-card">
+    <h3>{{ tank.name }}</h3>
+    <div class="tank-gauge" role="img" aria-label="{{ row.volume_percent }} procent van de capaciteit gevuld">
+      <span style="width: {{ [row.volume_percent, 100]|min }}%"></span>
+    </div>
+    <p><strong>{{ row.volume }} / {{ tank.capacity_l }} l</strong><br><span class="muted">{{ '%.1f'|format(row.volume_percent) }}% gevuld</span></p>
+    <p>{% if row.current_batch %}Batch <strong>{{ row.current_batch.batch_number }}</strong>{% else %}Geen actieve batch{% endif %}</p>
+    <p class="tank-status">
+      CIP: <strong>{% if tank.cip_required %}vereist{% elif tank.cip_completed_at %}uitgevoerd {{ tank.cip_completed_at }}{% else %}niet vereist{% endif %}</strong><br>
+      Desinfectie: <strong>{{ tank.disinfected_at or 'niet geregistreerd' }}</strong>
+    </p>
+    <p class="muted">Verlies: {{ row.loss.total_l }} l · gem. {{ row.loss.average_per_batch_l }} l/batch · gem. {{ row.loss.average_per_event_l }} l/registratie</p>
+    <div class="tank-actions">
+      {% if row.current_batch %}<a class="button" href="/finished-goods?section=lots&batch_id={{ row.current_batch.id }}&fermenter_id={{ tank.id }}">Bottelen</a>{% endif %}
+      <a class="button" href="/fermenters?section=wip&fermenter_id={{ tank.id }}&batch_id={{ row.current_batch.id if row.current_batch else '' }}">Transfer / verlies</a>
+    </div>
+    <details class="tank-maintenance">
+      <summary>CIP en desinfectie</summary>
+      <form method="post" action="/ui/fermenters/{{ tank.id }}/maintenance">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label>CIP
+          <select name="cip_status">
+            <option value="NO_CHANGE">Geen wijziging</option>
+            <option value="REQUIRED">CIP vereist</option>
+            <option value="DONE">CIP uitgevoerd</option>
+            <option value="NOT_REQUIRED">CIP niet vereist</option>
+          </select>
+        </label>
+        <label>Desinfectie
+          <select name="disinfection_status">
+            <option value="NO_CHANGE">Geen wijziging</option>
+            <option value="DISINFECTED">Gedesinfecteerd</option>
+            <option value="NOT_DISINFECTED">Niet gedesinfecteerd</option>
+          </select>
+        </label>
+        <button type="submit">Tankstatus opslaan</button>
+      </form>
+    </details>
+  </article>
+  {% else %}<p>Nog geen gistvaten geregistreerd.</p>{% endfor %}
+</div>
 {% endif %}
 {% if section in ['all', 'wip'] %}
-<form method="post" action="/ui/transfers">
-  <h2>Verplaatsing registreren</h2>
-  <label>Batch
-    <select name="batch_id" required>
-      {% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}
-    </select>
-  </label>
-  <label>Type
-    <select name="type" required><option value="fill">fill</option><option value="transfer">transfer</option><option value="drain">drain</option></select>
-  </label>
-  <label>Van gistvat
-    <select name="from_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
-  </label>
-  <label>Naar gistvat
-    <select name="to_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
-  </label>
-  <label>Volume (l) <input name="volume_l" type="number" step="0.001" required></label>
-  <button type="submit">Verplaatsing opslaan</button>
-</form>
-<form method="post" action="/ui/wip-loss">
+<section>
+  <h2>Transfer of leegmaken</h2>
+  <p class="muted">Kies bij een transfer of er bier achterblijft of de bron tank leeg wordt. Bij leegmaken moet het volume gelijk zijn aan de resterende tankinhoud.</p>
+  <form method="post" action="/ui/transfers">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Batch
+      <select name="batch_id" required>
+        {% for batch in batches %}<option value="{{ batch.id }}" {% if request.query_params.get('batch_id') == batch.id|string %}selected{% endif %}>{{ batch.batch_number }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type" required><option value="transfer">Transfer tussen tanks</option><option value="drain">Leegmaken / afvoeren</option><option value="fill">Vullen</option></select>
+    </label>
+    <label>Van gistvat
+      <select name="from_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}" {% if request.query_params.get('fermenter_id') == fermenter.id|string %}selected{% endif %}>{{ fermenter.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Naar gistvat
+      <select name="to_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Volume (l) <input name="volume_l" type="number" min="0.001" step="0.001" required></label>
+    <label>Tank na afloop
+      <select name="tank_outcome" required><option value="REMAIN">Er blijft bier achter</option><option value="EMPTY">Tank wordt leeg gemaakt</option></select>
+    </label>
+    <button type="submit">Verplaatsing opslaan</button>
+  </form>
+</section>
+<section>
   <h2>WIP-verlies registreren</h2>
-  <label>Batch
-    <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}</select>
-  </label>
-  <label>Gistvat
-    <select name="fermenter_id" required>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
-  </label>
-  <label>Verlies (l) <input name="quantity_l" type="number" step="0.001" required></label>
-  <label>Reden <input name="reason" required></label>
-  <label>Gemeld door <input name="reported_by" required></label>
-  <button type="submit">Verlies opslaan</button>
-</form>
+  <p class="muted">Geef direct het verlies in, of vul het gemeten restvolume in; de applicatie berekent dan in − uit − rest − reeds geregistreerd verlies.</p>
+  <form method="post" action="/ui/wip-loss">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Batch
+      <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}" {% if request.query_params.get('batch_id') == batch.id|string %}selected{% endif %}>{{ batch.batch_number }}</option>{% endfor %}</select>
+    </label>
+    <label>Gistvat
+      <select name="fermenter_id" required>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}" {% if request.query_params.get('fermenter_id') == fermenter.id|string %}selected{% endif %}>{{ fermenter.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Verlies (l) <input name="quantity_l" type="number" min="0.001" step="0.001"></label>
+    <label>Of gemeten restvolume (l) <input name="measured_volume_l" type="number" min="0" step="0.001"></label>
+    <label>Reden <input name="reason" required></label>
+    <label>Gemeld door <input name="reported_by" required></label>
+    <button type="submit">Verlies opslaan</button>
+  </form>
+</section>
 {% endif %}
 {% if section == 'overview' %}
 <div class="cards workflow-actions">
   <div class="card"><strong>Gistvat toevoegen</strong><p class="muted">Capaciteit en entrepot koppelen.</p><a href="/fermenters?section=fermenters">Gistvat toevoegen</a></div>
-  <div class="card"><strong>WIP acties</strong><p class="muted">Verplaatsingen en verliezen registreren.</p><a href="/fermenters?section=wip">WIP acties openen</a></div>
+  <div class="card"><strong>Transfer en verlies</strong><p class="muted">Verplaatsingen, leegmaken en verliezen registreren.</p><a href="/fermenters?section=wip">WIP acties openen</a></div>
 </div>
 {% endif %}
 {% if section in ['all', 'overview', 'wip'] %}
 <h2>Verplaatsingen</h2>
-<table>
-  <thead><tr><th>Batch</th><th>Type</th><th>Van</th><th>Naar</th><th>Volume (l)</th><th>Datum</th></tr></thead>
+<div class="table-scroll"><table>
+  <thead><tr><th>Batch</th><th>Type</th><th>Van</th><th>Naar</th><th>Volume (l)</th><th>Tank na afloop</th><th>Datum</th></tr></thead>
   <tbody>
-  {% for transfer in transfers %}<tr><td>{{ transfer.batch_id }}</td><td>{{ transfer.type }}</td><td>{{ transfer.from_fermenter_id or '' }}</td><td>{{ transfer.to_fermenter_id or '' }}</td><td>{{ transfer.volume_l }}</td><td>{{ transfer.occurred_at }}</td></tr>{% endfor %}
+  {% for transfer in transfers %}<tr><td>{{ transfer.batch_id }}</td><td>{{ transfer.type }}</td><td>{{ transfer.from_fermenter_id or '' }}</td><td>{{ transfer.to_fermenter_id or '' }}</td><td>{{ transfer.volume_l }}</td><td>{{ transfer.tank_outcome }}</td><td>{{ transfer.occurred_at }}</td></tr>{% endfor %}
   </tbody>
-</table>
+</table></div>
 {% endif %}
 {% endblock %}
