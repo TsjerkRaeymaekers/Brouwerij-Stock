@@ -113,7 +113,7 @@
       <button type="submit">Voorstel opvragen</button>
     </form>
   </div>
-  {% if not ai_configured %}<p class="message">Voor AI-voorstellen moet <code>MISTRAL_API_KEY</code> zijn ingesteld. Handmatig aliassen toevoegen blijft mogelijk.</p>{% endif %}
+  {% if not ai_configured %}<p class="message">Voor AI-voorstellen voeg je een Mistral API key toe via <a href="/configuration?section=integrations">Instellingen</a>. Handmatig aliassen toevoegen blijft mogelijk.</p>{% endif %}
   {% if alias_rows %}
   <table>
     <thead><tr><th>Canonieke grondstof</th><th>Alias</th><th>Leverancier</th><th>Bron</th></tr></thead>

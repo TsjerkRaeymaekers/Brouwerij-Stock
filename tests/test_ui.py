@@ -190,7 +190,7 @@ def test_ui_ingredient_and_lot_forms(db, client):
     assert lot.ingredient_id == ingredient.id
     response = client.post(
         "/ui/ingredients/alias",
-        data={"ingredient_id": str(ingredient.id), "alias_name": "UI Pilsen", "source": "MANUAL"},
+        data={"ingredient_id": str(ingredient.id), "alias_name": "UI Pilsen", "source": "MANUAL", "supplier_id": ""},
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text

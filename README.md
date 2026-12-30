@@ -32,9 +32,11 @@ De UI bevat schermen voor batches, grondstoffen en lots, gistvaten en WIP, eindp
 - `/batches`: toekomstige batches inplannen met biernaam. Je selecteert geen basislijstversie: bij het aanmaken wordt automatisch de enige actieve of goedgekeurde versie van dat bier gebruikt. Er mag maar één zo'n versie per bier zijn; bij het aanmaken van een nieuwe actieve of goedgekeurde basislijst wordt de vorige automatisch inactief. Bij een ingevulde startdatum/-tijd worden wort (+1 uur) en het einde van het brouwsel (+8 uur) automatisch voorgesteld; handmatig aangepaste tijden blijven behouden. Inplannen maakt geen voorraadbewegingen of gistvatvullingen; via **Start productie** worden die pas aangemaakt.
 - `/reports/brouwaangifte`: overzicht van alle toekomstige planning en download van een brouwaangifte-PDF per biernaam. De PDF bevat brouwerij-, entrepot- en douanekantorgegevens, basislijst en geplande batches.
 - `/reports/verliezen`: overzicht van WIP-verliezen en autoriteitsmeldingen.
-- `/configuration`: eenmalig brouwerij-, belastingentrepot- en douanekantorgegevens instellen, naast tarieven en verpakkingsregels. Hier kun je ook je Brewfather UserID en API key met scope `recipes.read` opslaan; de key wordt niet in de pagina getoond.
+- `/configuration`: eenmalig brouwerij-, belastingentrepot- en douanekantorgegevens instellen, naast tarieven en verpakkingsregels. Hier kun je ook Brewfather- en Mistral-credentials opslaan; API-sleutels worden versleuteld opgeslagen en niet in de pagina getoond.
 - `/reports/all`: geconsolideerde, printbare accijnsrapporten voor brouwersgegevens, basislijsten, brouwaangifte, voorraadfiches, werkregister, verliezen en AC4.
 - `/reports/basis-lijsten/pdf`: download een geconsolideerd PDF-rapport met alle basislijstversies, hun statussen en geldigheidsperioden, en de vergistbare grondstoffen per hectoliter. Bestaande dubbele actieve versies kun je bovenaan `/basislijsten` expliciet herstellen door één versie te kiezen; de andere worden inactief.
+
+Mistral API-sleutels maak je in [Mistral Studio → API keys](https://console.mistral.ai/api-keys).
 
 CSV/XLSX-import vereist de kolommen `ingredient`, `unit`, `lot_code` en `quantity`. Optionele kolommen zijn `category`, `expiry_date`, `supplier`, `delivery_note` en `received_at`; een voorbeeld is beschikbaar via `/incoming/template.csv`.
 
@@ -61,8 +63,8 @@ De tests gebruiken een in-memory SQLite-database. Productie en lokale ontwikkeli
 ## Configuratie
 
 - `DATABASE_URL`: databaseverbinding.
-- `APP_SECRET_KEY`: geldige Fernet-sleutel voor versleutelde Brewfather-credentials; verplicht zodra je een Brewfather API key opslaat.
-- `MISTRAL_API_KEY`: optionele API-sleutel voor Mistral OCR en gestructureerde extractie; nooit in de repository of templates zetten.
+- `APP_SECRET_KEY`: geldige Fernet-sleutel voor versleutelde Brewfather- en Mistral-credentials; verplicht zodra je een API-sleutel via Instellingen opslaat.
+- `MISTRAL_API_KEY`: optionele API-sleutel voor Mistral OCR en gestructureerde extractie; nooit in de repository of templates zetten. Je kunt de sleutel ook via `/configuration?section=integrations` versleuteld opslaan. Daarvoor is een geldige `APP_SECRET_KEY` nodig. Een via Instellingen opgeslagen sleutel heeft voorrang op deze environmentvariabele.
 - `MISTRAL_OCR_MODEL`: optioneel, standaard `mistral-ocr-latest`.
 - `MISTRAL_CHAT_MODEL`: optioneel, standaard `mistral-small-latest`.
 - `fermenter.overfill_percent`: maximale overfill buiten de nominale gistvatcapaciteit, standaard `20`; centraal beheerd via Settings/API.

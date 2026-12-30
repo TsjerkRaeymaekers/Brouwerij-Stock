@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 import httpx
+from cryptography.fernet import Fernet
 from openpyxl import Workbook
 
 from app import services
@@ -141,19 +142,33 @@ def test_ai_upload_without_api_key_is_reviewable_error(db, client, monkeypatch):
     monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
     response = client.post(
         "/ui/incoming/upload",
-        data={"use_ai": "true", "document_type": "DELIVERY_NOTE"},
+        data={"use_ai": "true", "document_type": "DELIVERY_NOTE", "supplier_id": ""},
         files={"file": ("delivery.pdf", b"%PDF-1.4 test", "application/pdf")},
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text
     document = db.query(IncomingDocument).one()
+    assert document.supplier_id is None
     assert document.status == "ERROR"
     assert "AI_NOT_CONFIGURED" in document.error_message
     assert client.get(f"/incoming/{document.id}").status_code == 200
 
 
-def test_mistral_extraction_uses_ocr_and_validates_items(monkeypatch):
-    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+def test_incoming_upload_rejects_invalid_supplier(db, client):
+    response = client.post(
+        "/ui/incoming/upload",
+        data={"supplier_id": "not-an-integer"},
+        files={"file": ("delivery.pdf", b"%PDF-1.4 test", "application/pdf")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 422
+    assert db.query(IncomingDocument).count() == 0
+
+
+def test_mistral_extraction_uses_ocr_and_validates_items(db, monkeypatch):
+    monkeypatch.setenv("APP_SECRET_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    services.save_mistral_api_key(db, "test-only")
     requests = []
 
     class FakeResponse:
@@ -214,11 +229,12 @@ def test_mistral_extraction_uses_ocr_and_validates_items(monkeypatch):
         content_type="application/pdf",
         file_data=b"%PDF-1.4 test",
     )
-    rows = services.extract_incoming_document(document)
+    rows = services.extract_incoming_document(document, db=db)
     assert len(rows) == 1
     assert rows[0].lot_code == "LOT-1"
     assert rows[0].quantity == Decimal("25")
     assert requests[0][0].endswith("/ocr")
+    assert requests[0][1]["headers"]["Authorization"] == "Bearer test-only"
     assert requests[0][1]["json"]["document"]["document_url"].startswith(
         "data:application/pdf;base64,"
     )

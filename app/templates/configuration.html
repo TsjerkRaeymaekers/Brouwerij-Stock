@@ -18,10 +18,21 @@
   <div class="card"><strong>Brouwerijgegevens</strong><p class="muted">Brouwerij, ondertekenaar en produktieplaats.</p><a href="/configuration?section=brewery">Brouwerij beheren</a></div>
   <div class="card"><strong>Entrepot en douane</strong><p class="muted">Vergunningen en bevoegde kantoren.</p><a href="/configuration?section=entrepot">Entrepot beheren</a></div>
   <div class="card"><strong>Tarieven en verpakkingen</strong><p class="muted">Accijns, verpakkingsregels en Plato-categorieën.</p><a href="/configuration?section=excise">Wettelijke instellingen</a></div>
-  <div class="card"><strong>Integraties</strong><p class="muted">Brewfather-credentials en mapselectie.</p><a href="/configuration?section=integrations">Integraties beheren</a></div>
+  <div class="card"><strong>Integraties</strong><p class="muted">Brewfather- en Mistral-credentials en mapselectie.</p><a href="/configuration?section=integrations">Integraties beheren</a></div>
 </div>
 {% endif %}
 {% if section in ['all', 'integrations'] %}
+<section>
+  <h2>Mistral AI</h2>
+  <p>Voeg een Mistral API key toe voor OCR en gestructureerde extractie van PDF’s en foto’s. De sleutel wordt versleuteld opgeslagen en niet in de pagina getoond. Voor versleuteling is een geldige <code>APP_SECRET_KEY</code> nodig. Een hier opgeslagen sleutel heeft voorrang op de environmentvariabele.</p>
+  <form method="post" action="/ui/mistral-api/credentials">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Mistral API key <input name="api_key" type="password" autocomplete="off" placeholder="{{ 'Bestaande sleutel behouden' if mistral_stored else 'Mistral API key' }}"></label>
+    <button type="submit">Mistral API key opslaan</button>
+  </form>
+  {% if mistral_configured %}<p class="message">Mistral AI is geconfigureerd{% if mistral_stored %}; de sleutel is versleuteld opgeslagen{% elif mistral_environment_configured %} via <code>MISTRAL_API_KEY</code> in de environment{% endif %}.</p>{% endif %}
+  <p class="muted">Je vindt je sleutel in <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener noreferrer">Mistral Studio → API keys</a>. Kies het juiste workspace en maak een nieuwe key aan.</p>
+</section>
 <section>
   <h2>Brewfather API</h2>
   <p>Gebruik een API key met alleen de scope <code>recipes.read</code>. Stel <code>APP_SECRET_KEY</code> in op een geldige Fernet-sleutel; de API key wordt versleuteld opgeslagen en niet in de pagina getoond.</p>

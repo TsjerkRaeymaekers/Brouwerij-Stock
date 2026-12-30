@@ -1,6 +1,5 @@
 import hmac
 import json
-import os
 import re
 import secrets
 import time
@@ -88,6 +87,18 @@ def create_record(db: Session, model, payload):
 
 def form_boolean(value) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes", "ja"}
+
+
+def parse_optional_int_form(value) -> int | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Ongeldige integerwaarde",
+        ) from exc
 
 
 _CSRF_COOKIE = "brewfather_csrf"
@@ -206,7 +217,7 @@ def inventory_context(db: Session, query: str = "", page: int = 1):
             }
             for alias in db.query(IngredientAlias).order_by(IngredientAlias.id.desc()).all()
         ],
-        "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
+        "ai_configured": services.mistral_connection_info(db)["mistral_configured"],
         "lot_rows": [
             {
                 "lot": lot,
@@ -307,7 +318,7 @@ def basislijst_manage_context(db: Session):
         ],
         "ingredients": db.query(Ingredient).order_by(Ingredient.name).all(),
         "bulk_rows": range(BULK_BASISLIJST_ROWS),
-        "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
+        "ai_configured": services.mistral_connection_info(db)["mistral_configured"],
         "version_rows": version_rows,
         **services.brewfather_connection_info(db),
         "brewfather_warning_count": sum(
@@ -323,7 +334,7 @@ def incoming_context(db: Session):
         .order_by(IncomingDocument.id.desc())
         .all(),
         "suppliers": db.query(Supplier).order_by(Supplier.name).all(),
-        "ai_configured": bool(os.getenv("MISTRAL_API_KEY")),
+        "ai_configured": services.mistral_connection_info(db)["mistral_configured"],
     }
 
 
@@ -418,6 +429,7 @@ def configuration_context(db: Session):
         "rates": db.query(ExciseRateVersion).order_by(ExciseRateVersion.id.desc()).all(),
         "categories": db.query(PlatoCategory).order_by(PlatoCategory.min_plato).all(),
         **services.brewfather_connection_info(db),
+        **services.mistral_connection_info(db),
     }
 
 
@@ -602,10 +614,11 @@ def create_ingredient_alias_ui(
     request: Request,
     ingredient_id: int = Form(...),
     alias_name: str = Form(...),
-    supplier_id: int | None = Form(None),
+    supplier_id: str | None = Form(None),
     source: str = Form("MANUAL"),
     db: Session = Depends(get_db),
 ):
+    supplier_id = parse_optional_int_form(supplier_id)
     try:
         services.add_ingredient_alias(
             db,
@@ -623,9 +636,10 @@ def create_ingredient_alias_ui(
 def suggest_ingredient_alias_ui(
     request: Request,
     alias_name: str = Form(...),
-    supplier_id: int | None = Form(None),
+    supplier_id: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
+    supplier_id = parse_optional_int_form(supplier_id)
     try:
         candidates = services.suggest_canonical_ingredients(db, alias_name, supplier_id)
     except BusinessRuleError as exc:
@@ -1006,6 +1020,28 @@ def save_brewfather_credentials_ui(
         return error_page("configuration.html", request, db, exc, configuration_context)
     return RedirectResponse(
         url="/configuration?section=integrations&message=Brewfather%20API%20is%20opgeslagen",
+        status_code=303,
+    )
+
+
+@router.post(
+    "/ui/mistral-api/credentials",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def save_mistral_credentials_ui(
+    request: Request,
+    api_key: str | None = Form(None),
+    csrf_token: str | None = Form(None, alias="_csrf"),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf_token)
+    try:
+        services.save_mistral_api_key(db, api_key)
+    except BusinessRuleError as exc:
+        return error_page("configuration.html", request, db, exc, configuration_context)
+    return RedirectResponse(
+        url="/configuration?section=integrations&message=Mistral%20AI-configuratie%20is%20bijgewerkt",
         status_code=303,
     )
 
@@ -1732,7 +1768,7 @@ async def upload_brewfather_pdf(
     db.commit()
     db.refresh(document)
     try:
-        recipe = services.extract_brewfather_recipe(document)
+        recipe = services.extract_brewfather_recipe(document, db=db)
         document.extracted_data = {"recipe": recipe.model_dump(mode="json")}
         document.status = "REVIEW"
         document.error_message = None
@@ -1836,11 +1872,12 @@ async def upload_incoming_document(
     request: Request,
     file: UploadFile = File(...),
     document_type: str = Form("DELIVERY_NOTE"),
-    supplier_id: int | None = Form(None),
+    supplier_id: str | None = Form(None),
     delivery_note_number: str | None = Form(None),
     use_ai: bool = Form(False),
     db: Session = Depends(get_db),
 ):
+    supplier_id = parse_optional_int_form(supplier_id)
     data = await file.read()
     if not data:
         return incoming_error_page(request, db, "Leeg bestand")
@@ -1861,7 +1898,7 @@ async def upload_incoming_document(
     db.refresh(document)
     if use_ai:
         try:
-            rows = services.extract_incoming_document(document)
+            rows = services.extract_incoming_document(document, db=db)
             document.extracted_data = {"items": [row.model_dump(mode="json") for row in rows]}
             document.status = "REVIEW"
             document.error_message = None

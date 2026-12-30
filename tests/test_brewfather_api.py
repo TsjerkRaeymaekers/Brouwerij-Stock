@@ -107,6 +107,42 @@ def test_brewfather_credentials_are_configured_without_rendering_key(db, client)
     assert services.get_brewfather_credentials(db) == ("user-1", "test-only-key")
 
 
+def test_mistral_credentials_are_encrypted_and_not_rendered(db, client, monkeypatch):
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    token = csrf_token(client, "/configuration")
+    rejected = client.post(
+        "/ui/mistral-api/credentials",
+        data={"api_key": "test-mistral-key", "_csrf": "wrong"},
+        follow_redirects=False,
+    )
+    assert rejected.status_code == 403
+    response = client.post(
+        "/ui/mistral-api/credentials",
+        data={"api_key": "test-mistral-key", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    stored_key = db.query(AppSetting).filter_by(key="mistral.api_key").one()
+    assert stored_key.data_type == "secret_encrypted"
+    assert stored_key.value != "test-mistral-key"
+    assert services.get_mistral_api_key(db) == "test-mistral-key"
+    services.save_mistral_api_key(db, "")
+    assert services.get_mistral_api_key(db) == "test-mistral-key"
+    page = client.get("/configuration?section=integrations")
+    assert page.status_code == 200
+    assert "Mistral AI" in page.text
+    assert "console.mistral.ai/api-keys" in page.text
+    assert "test-mistral-key" not in page.text
+    assert "AI-extractie is niet geconfigureerd" not in client.get("/incoming").text
+
+
+def test_mistral_settings_key_precedes_environment(db, monkeypatch):
+    monkeypatch.setenv("MISTRAL_API_KEY", "environment-key")
+    assert services.get_mistral_api_key(db) == "environment-key"
+    services.save_mistral_api_key(db, "settings-key")
+    assert services.get_mistral_api_key(db) == "settings-key"
+
+
 def test_brewfather_folder_configuration_is_limited_to_masters(db, client):
     token = csrf_token(client, "/configuration")
     page = client.get("/configuration")

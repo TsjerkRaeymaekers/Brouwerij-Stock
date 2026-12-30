@@ -59,7 +59,7 @@
 <section>
   <h2>Importeer een Brewfather PDF</h2>
   <p>Exporteer je recept als PDF uit Brewfather en sleep het hieronder naar de pagina.</p>
-  {% if not ai_configured %}<p class="message">Voor AI-extractie moet <code>MISTRAL_API_KEY</code> als environmentvariabele zijn ingesteld.</p>{% endif %}
+  {% if not ai_configured %}<p class="message">Voor AI-extractie voeg je een Mistral API key toe via <a href="/configuration?section=integrations">Instellingen</a> of zet je <code>MISTRAL_API_KEY</code> in de environment.</p>{% endif %}
   <form method="post" action="/ui/brewfather/upload" enctype="multipart/form-data">
     <div class="drop-zone" data-drop-zone>
       <input type="file" name="file" accept="application/pdf,.pdf" required data-file-input>

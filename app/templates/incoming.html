@@ -11,7 +11,7 @@
 <p>Upload een leveringsbon, factuur of foto van een verpakking. Controleer de extractie voordat de voorraad wordt geboekt.</p>
 {% if message %}<p class="message">{{ message }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if not ai_configured %}<p class="message">AI-extractie is niet geconfigureerd. Zet <code>MISTRAL_API_KEY</code> in de environment om PDF’s en foto’s te laten lezen.</p>{% endif %}
+{% if not ai_configured %}<p class="message">AI-extractie is niet geconfigureerd. Voeg een Mistral API key toe via <a href="/configuration?section=integrations">Instellingen</a> of zet <code>MISTRAL_API_KEY</code> in de environment om PDF’s en foto’s te laten lezen.</p>{% endif %}
 {% if section in ['all', 'upload'] %}
 <form method="post" action="/ui/incoming/upload" enctype="multipart/form-data">
   <h2>Document uploaden</h2>

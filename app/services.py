@@ -14,7 +14,7 @@ import httpx
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app import brewfather_security
+from app import brewfather_security, mistral_security
 from app.config import settings
 from app.errors import BusinessRuleError
 from app.models import (
@@ -72,6 +72,15 @@ from app.schemas import (
 brewfather_connection_info = brewfather_security.connection_info
 get_brewfather_credentials = brewfather_security.get_credentials
 save_brewfather_credentials = brewfather_security.save_credentials
+mistral_connection_info = mistral_security.connection_info
+get_mistral_api_key = mistral_security.get_api_key
+save_mistral_api_key = mistral_security.save_api_key
+
+
+def _mistral_api_key(db: Session | None = None) -> str | None:
+    if db is not None:
+        return get_mistral_api_key(db)
+    return (os.getenv("MISTRAL_API_KEY") or "").strip() or None
 
 
 def dec(value) -> Decimal:
@@ -412,11 +421,11 @@ def suggest_canonical_ingredients(
     exact = canonical_ingredient_candidates(db, raw_name, supplier_id)
     if exact:
         return exact[:5]
-    api_key = os.getenv("MISTRAL_API_KEY")
+    api_key = _mistral_api_key(db)
     if not api_key:
         raise BusinessRuleError(
             "AI_NOT_CONFIGURED",
-            "Zet MISTRAL_API_KEY als environmentvariabele voor AI-aliasvoorstellen",
+            "Voeg een Mistral API key toe via Instellingen of zet MISTRAL_API_KEY in de environment voor AI-aliasvoorstellen",
         )
     ingredients = db.query(Ingredient).all()
     if not ingredients:
@@ -699,12 +708,15 @@ def import_incoming_rows(db: Session, rows: list[IncomingRow], document: Incomin
     return summary
 
 
-def extract_incoming_document(document: IncomingDocument) -> list[IncomingRow]:
-    api_key = os.getenv("MISTRAL_API_KEY")
+def extract_incoming_document(
+    document: IncomingDocument,
+    db: Session | None = None,
+) -> list[IncomingRow]:
+    api_key = _mistral_api_key(db)
     if not api_key:
         raise BusinessRuleError(
             "AI_NOT_CONFIGURED",
-            "Zet MISTRAL_API_KEY als environmentvariabele om AI-extractie te gebruiken",
+            "Voeg een Mistral API key toe via Instellingen of zet MISTRAL_API_KEY in de environment om AI-extractie te gebruiken",
         )
     if not document.file_data:
         raise BusinessRuleError("EMPTY_DOCUMENT", "Het geüploade document is leeg")
@@ -789,12 +801,15 @@ def extract_incoming_document(document: IncomingDocument) -> list[IncomingRow]:
         raise BusinessRuleError("AI_EXTRACTION_INVALID", "Mistral AI extractie heeft een ongeldig formaat") from exc
 
 
-def extract_brewfather_recipe(document: IncomingDocument) -> BrewfatherRecipe:
-    api_key = os.getenv("MISTRAL_API_KEY")
+def extract_brewfather_recipe(
+    document: IncomingDocument,
+    db: Session | None = None,
+) -> BrewfatherRecipe:
+    api_key = _mistral_api_key(db)
     if not api_key:
         raise BusinessRuleError(
             "AI_NOT_CONFIGURED",
-            "Zet MISTRAL_API_KEY als environmentvariabele om Brewfather PDF's te lezen",
+            "Voeg een Mistral API key toe via Instellingen of zet MISTRAL_API_KEY in de environment om Brewfather PDF's te lezen",
         )
     if document.content_type != "application/pdf":
         raise BusinessRuleError("UNSUPPORTED_DOCUMENT", "Alleen PDF-bestanden worden ondersteund")
