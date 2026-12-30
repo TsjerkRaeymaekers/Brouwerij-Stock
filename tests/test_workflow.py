@@ -479,4 +479,7 @@ def test_generated_cct_tank_svg_contains_live_information(db, client):
     assert page.status_code == 200
     assert 'class="tank-image"' in page.text
     assert "tank-gauge" not in page.text
-    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-8" in page.text
+    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-9" in page.text
+    stylesheet = client.get("/static/styles.css")
+    assert "minmax(440px" in stylesheet.text
+    assert "overflow-x: auto" in stylesheet.text
