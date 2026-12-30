@@ -440,6 +440,11 @@ def batch_start_context(db: Session, batch_id: int):
             "required": row["required"],
             "unit": row["unit"],
             "deferred": row["deferred"],
+            "lot_options": [
+                option
+                for option in lot_options
+                if option["ingredient"] and option["ingredient"].id == row["line"].ingredient_id
+            ],
         }
         if row["deferred"]:
             edit_rows.append({**base, "lot": None, "quantity": None})
@@ -502,6 +507,8 @@ async def start_batch_ui(request: Request, batch_id: int, db: Session = Depends(
                 index = key.rsplit("_", 1)[1]
                 lot_id = parse_optional_int_form(form.get(key))
                 quantity = parse_optional_decimal_form(form.get(f"allocation_quantity_{index}"))
+                ingredient_id = parse_optional_int_form(form.get(f"allocation_ingredient_id_{index}"))
+                line_id = parse_optional_int_form(form.get(f"allocation_line_id_{index}"))
                 if lot_id is None or quantity is None:
                     raise BusinessRuleError("INCOMPLETE_ALLOCATION", "Selecteer een lot en geef een hoeveelheid op")
                 allocations.append(
@@ -509,6 +516,8 @@ async def start_batch_ui(request: Request, batch_id: int, db: Session = Depends(
                         ingredient_lot_id=lot_id,
                         quantity=quantity,
                         addition_type=form.get(f"allocation_type_{index}", "MASH"),
+                        ingredient_id=ingredient_id,
+                        basislijst_line_id=line_id,
                     )
                 )
             payload = BatchStartCreate(

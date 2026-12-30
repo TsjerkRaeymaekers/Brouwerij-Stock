@@ -1930,6 +1930,11 @@ def _produce_batch(
     action: str,
     payload: BatchCreate | BatchStartCreate | None = None,
 ) -> tuple[Batch, list[dict]]:
+    version = db.get(BasislijstVersion, batch.basislijst_version_id)
+    if version is None:
+        raise BusinessRuleError("BASISLIJST_NOT_FOUND", "Basislijstversie bestaat niet")
+    recipe_ingredient_ids = {line.ingredient_id for line in version.lines}
+    brew_ingredient_ids = {line.ingredient_id for line in version.lines if not line.post_fermentation}
     planned_hl = dec(batch.planned_volume_hl)
     actual_volume = None
     fermenter_id = batch.fermenter_id
@@ -1970,6 +1975,46 @@ def _produce_batch(
                 ingredient = db.get(Ingredient, lot.ingredient_id)
                 if ingredient is None:
                     raise BusinessRuleError("INGREDIENT_NOT_FOUND", "Grondstof voor dit lot bestaat niet")
+                expected_ingredient_id = item.ingredient_id
+                if item.basislijst_line_id is not None:
+                    allocation_line = db.get(BasislijstLine, item.basislijst_line_id)
+                    if allocation_line is None or allocation_line.basislijst_version_id != version.id:
+                        raise BusinessRuleError("ALLOCATION_LINE_INVALID", "De receptuurregel is ongeldig")
+                    if allocation_line.post_fermentation:
+                        raise BusinessRuleError(
+                            "POST_FERMENTATION_AT_BREWING",
+                            "Post-fermentatie-ingrediënten worden bij het bottelen afgeschreven",
+                        )
+                    expected_ingredient_id = allocation_line.ingredient_id
+                    if item.ingredient_id is not None and item.ingredient_id != expected_ingredient_id:
+                        raise BusinessRuleError("ALLOCATION_LINE_INVALID", "Grondstof en receptuurregel komen niet overeen")
+                elif expected_ingredient_id is None and len(version.lines) == 1:
+                    expected_ingredient_id = version.lines[0].ingredient_id
+                if expected_ingredient_id is None:
+                    raise BusinessRuleError(
+                        "INGREDIENT_REQUIRED",
+                        "Geef bij een aangepaste toewijzing het grondstofitem of de receptuurregel op",
+                    )
+                if expected_ingredient_id not in recipe_ingredient_ids:
+                    raise BusinessRuleError(
+                        "INGREDIENT_NOT_IN_RECIPES",
+                        "Het grondstofitem behoort niet tot deze basislijst",
+                    )
+                if expected_ingredient_id not in brew_ingredient_ids:
+                    raise BusinessRuleError(
+                        "POST_FERMENTATION_AT_BREWING",
+                        "Post-fermentatie-ingrediënten worden bij het bottelen afgeschreven",
+                    )
+                if lot.ingredient_id != expected_ingredient_id:
+                    raise BusinessRuleError(
+                        "INGREDIENT_LOT_MISMATCH",
+                        "Het geselecteerde lot behoort niet tot het grondstofitem van deze receptuurregel",
+                        {
+                            "ingredient_id": expected_ingredient_id,
+                            "ingredient_lot_id": lot.id,
+                            "lot_ingredient_id": lot.ingredient_id,
+                        },
+                    )
                 _record_allocation(
                     db,
                     batch,

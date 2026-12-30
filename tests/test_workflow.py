@@ -128,7 +128,7 @@ def test_manual_allocation_can_replace_lot_and_quantity(db):
     assert services.lot_balance(db, second.id) == Decimal("8")
 
 
-def test_post_fermentation_recipe_line_is_deferred(db):
+def test_post_fermentation_recipe_line_is_deferred(db, client):
     master = seed_master_data(db)
     sugar = Ingredient(name="Receptsuiker", category="suiker", unit="g")
     db.add(sugar)
@@ -155,6 +155,38 @@ def test_post_fermentation_recipe_line_is_deferred(db):
         ),
     )[0]
     assert db.query(BatchIngredientAllocation).filter_by(batch_id=batch.id).count() == 1
+    assert services.lot_balance(db, sugar_lot.id) == Decimal("1000")
+    planned, _ = services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="DEFERRED-CUSTOM",
+            beer_id=master["beer_type"].id,
+            planned_volume_hl=Decimal("1"),
+            production_date=date(2026, 1, 10),
+        ),
+    )
+    sugar_line = db.query(BasislijstLine).filter_by(
+        basislijst_version_id=master["version"].id,
+        ingredient_id=sugar.id,
+    ).one()
+    response = client.post(
+        f"/api/v1/batches/{planned.id}/start",
+        json={
+            "actual_volume_l": 100,
+            "fermenter_id": master["fermenter"].id,
+            "allocations": [
+                {
+                    "ingredient_lot_id": sugar_lot.id,
+                    "quantity": 10,
+                    "basislijst_line_id": sugar_line.id,
+                }
+            ],
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "POST_FERMENTATION_AT_BREWING"
+    db.expire_all()
+    assert db.query(Batch).filter_by(batch_number="DEFERRED-CUSTOM").one().status == "PLANNED"
     assert services.lot_balance(db, sugar_lot.id) == Decimal("1000")
 
 
@@ -385,6 +417,65 @@ def test_brew_start_ui_confirms_actual_production(db, client):
     assert batch.status == "IN_PRODUCTION"
     assert batch.actual_volume_l == Decimal("50")
     assert services.lot_balance(db, lot.id) == Decimal("9.5")
+
+
+def test_brew_rejects_lot_from_another_ingredient(db, client):
+    master = seed_master_data(db)
+    valid_lot = receive_lot(db, master["ingredient"].id, "MOUT-VALID", "10", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    other = Ingredient(name="Hop", category="hop", unit="kg")
+    db.add(other)
+    db.flush()
+    other_lot = receive_lot(db, other.id, "HOP-FOUT", "10", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    planned, _ = services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="UI-LOT-MISMATCH",
+            beer_id=master["beer_type"].id,
+            fermenter_id=master["fermenter"].id,
+            planned_volume_hl=Decimal("1"),
+            production_date=date(2026, 1, 10),
+        ),
+    )
+    page = client.get(f"/batches/{planned.id}/start")
+    assert page.status_code == 200
+    assert valid_lot.lot_code in page.text
+    assert other_lot.lot_code not in page.text
+    token = client.cookies.get("brewfather_csrf")
+    line = db.query(BasislijstLine).filter_by(basislijst_version_id=planned.basislijst_version_id).one()
+    response = client.post(
+        f"/ui/batches/{planned.id}/start",
+        data={
+            "_csrf": token,
+            "actual_volume_l": "100",
+            "fermenter_id": str(master["fermenter"].id),
+            "allocation_lot_0": str(other_lot.id),
+            "allocation_quantity_0": "1",
+            "allocation_line_id_0": str(line.id),
+            "allocation_type_0": "MASH",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 409
+    assert "behoort niet tot het grondstofitem" in response.text
+    api_response = client.post(
+        f"/api/v1/batches/{planned.id}/start",
+        json={
+            "actual_volume_l": 100,
+            "fermenter_id": master["fermenter"].id,
+            "allocations": [
+                {
+                    "ingredient_lot_id": other_lot.id,
+                    "quantity": 1,
+                    "ingredient_id": master["ingredient"].id,
+                }
+            ],
+        },
+    )
+    assert api_response.status_code == 409
+    assert api_response.json()["detail"]["code"] == "INGREDIENT_LOT_MISMATCH"
+    db.expire_all()
+    assert db.query(Batch).filter_by(batch_number="UI-LOT-MISMATCH").one().status == "PLANNED"
+    assert services.lot_balance(db, other_lot.id) == Decimal("10")
 
 
 def test_bottling_ui_uses_selected_packaging_and_defaults(db, client):

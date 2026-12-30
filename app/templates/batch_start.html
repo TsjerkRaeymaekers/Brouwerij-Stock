@@ -33,9 +33,10 @@
           {% if row.deferred %}
           <span class="message">wordt bij bottelen behandeld</span>
           {% else %}
+          <input type="hidden" name="allocation_line_id_{{ row.index }}" value="{{ row.line.id }}">
           <select name="allocation_lot_{{ row.index }}" required>
             <option value="">Kies een lot</option>
-            {% for option in lot_options %}<option value="{{ option.lot.id }}" {% if row.lot and row.lot.id == option.lot.id %}selected{% endif %}>{{ option.ingredient.name if option.ingredient else option.lot.ingredient_id }} — {{ option.lot.lot_code }} ({{ option.balance }} {{ option.ingredient.unit if option.ingredient else '' }})</option>{% endfor %}
+            {% for option in row.lot_options %}<option value="{{ option.lot.id }}" {% if row.lot and row.lot.id == option.lot.id %}selected{% endif %}>{{ option.ingredient.name if option.ingredient else option.lot.ingredient_id }} — {{ option.lot.lot_code }} ({{ option.balance }} {{ option.ingredient.unit if option.ingredient else '' }})</option>{% endfor %}
           </select>
           <input type="hidden" name="allocation_type_{{ row.index }}" value="MASH">
           {% endif %}

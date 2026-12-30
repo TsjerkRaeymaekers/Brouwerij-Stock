@@ -173,6 +173,8 @@ class BatchAllocationCreate(BaseSchema):
     quantity: Decimal
     unit: str | None = None
     addition_type: str = "MASH"
+    ingredient_id: int | None = None
+    basislijst_line_id: int | None = None
 
 
 class BatchCreate(BaseSchema):
