@@ -14,6 +14,8 @@ from app.models import (
     BasislijstVersion,
     Beer,
     IncomingDocument,
+    Invoice,
+    InvoiceLine,
     Ingredient,
     IngredientAlias,
     IngredientLot,
@@ -56,6 +58,93 @@ def test_csv_import_creates_and_supplements_traceable_lots(db, client):
     assert db.query(IngredientLot).count() == 1
     assert db.query(Receipt).count() == 2
     assert db.query(StockMovement).count() == 2
+
+
+def test_stock_fiche_shows_balance_source_numbers_and_pdf(db, client):
+    supplier = Supplier(name="Rapport Leverancier")
+    ingredient = Ingredient(
+        name="Rapport Mout",
+        category="mout",
+        unit="kg",
+        fermentable=True,
+    )
+    db.add_all([supplier, ingredient])
+    db.flush()
+    document = IncomingDocument(
+        document_type="DELIVERY_NOTE",
+        supplier_id=supplier.id,
+        delivery_note_number="DL-RAPPORT-42",
+        file_name="delivery.pdf",
+        content_type="application/pdf",
+        file_data=b"%PDF-1.4 test",
+        status="IMPORTED",
+    )
+    invoice = Invoice(
+        supplier_id=supplier.id,
+        invoice_number="FA-RAPPORT-7",
+        invoice_date=date(2026, 1, 1),
+    )
+    db.add_all([document, invoice])
+    db.flush()
+    invoice_line = InvoiceLine(
+        invoice_id=invoice.id,
+        ingredient_id=ingredient.id,
+        description="Rapport Mout",
+        quantity=Decimal("10"),
+    )
+    db.add(invoice_line)
+    db.flush()
+    lot = IngredientLot(
+        ingredient_id=ingredient.id,
+        supplier_id=supplier.id,
+        incoming_document_id=document.id,
+        lot_code="RAPPORT-LOT-1",
+    )
+    db.add(lot)
+    db.flush()
+    db.add_all(
+        [
+            Receipt(
+                ingredient_lot_id=lot.id,
+                incoming_document_id=document.id,
+                invoice_line_id=invoice_line.id,
+                quantity=Decimal("10"),
+                unit="kg",
+            ),
+            StockMovement(
+                type="RECEIPT",
+                ingredient_lot_id=lot.id,
+                quantity=Decimal("10"),
+                unit="kg",
+                reference="DL-RAPPORT-42",
+            ),
+            StockMovement(
+                type="CONSUMPTION",
+                ingredient_lot_id=lot.id,
+                quantity=Decimal("-2.5"),
+                unit="kg",
+                reference="PRODUCTION",
+            ),
+        ]
+    )
+    db.commit()
+
+    page = client.get("/reports/all")
+    assert page.status_code == 200
+    raw_materials = page.text.split("4. Voorraadfiche grondstoffen", 1)[1].split(
+        "5. Werkregister", 1
+    )[0]
+    assert "Rapport Mout" in raw_materials
+    assert "7.5" in raw_materials
+    assert "kg" in raw_materials
+    assert "DL-RAPPORT-42" in raw_materials
+    assert "FA-RAPPORT-7" in raw_materials
+    assert f"/incoming/{document.id}/pdf" in raw_materials
+
+    pdf = client.get(f"/incoming/{document.id}/pdf")
+    assert pdf.status_code == 200
+    assert pdf.content == b"%PDF-1.4 test"
+    assert pdf.headers["content-type"].startswith("application/pdf")
 
 
 def test_semicolon_csv_import_parser():

@@ -40,9 +40,30 @@
 <section>
   <h2>4. Voorraadfiche grondstoffen</h2>
   <p class="muted">Alleen vergistbare grondstoffen.</p>
-  <table><thead><tr><th>Lot</th><th>Grondstof</th><th>Leverancier</th><th>Houdbaar tot</th><th>Bron document</th><th>Status</th></tr></thead><tbody>
-  {% for row in lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.ingredient.name if row.ingredient else '—' }}</td><td>{{ row.supplier.name if row.supplier else '—' }}</td><td>{{ row.lot.expiry_date or '—' }}</td><td>{{ row.lot.incoming_document_id or '—' }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
-  </tbody></table>
+  <table>
+    <thead><tr><th>Lot</th><th>Grondstof</th><th>Hoeveelheid</th><th>Eenheid</th><th>Leverancier</th><th>Houdbaar tot</th><th>Bron document</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for row in lot_rows %}
+    <tr>
+      <td>{{ row.lot.lot_code }}</td>
+      <td>{{ row.ingredient.name if row.ingredient else '—' }}</td>
+      <td>{{ row.balance }}</td>
+      <td>{{ row.unit }}</td>
+      <td>{{ row.supplier.name if row.supplier else '—' }}</td>
+      <td>{{ row.lot.expiry_date or '—' }}</td>
+      <td>
+        {% if row.delivery_note_number %}<div>{% if row.document and row.document.document_type == 'INVOICE' %}Factuur{% else %}Leveringsbon{% endif %} {{ row.delivery_note_number }}</div>{% endif %}
+        {% if row.invoice_number %}<div>Factuur {{ row.invoice_number }}</div>{% endif %}
+        {% if not row.delivery_note_number and not row.invoice_number %}
+          {% if row.source_reference %}<div>Referentie {{ row.source_reference }}</div>{% elif row.document %}<div>{{ row.document.file_name }}</div>{% else %}—{% endif %}
+        {% endif %}
+        {% if row.pdf_available %}<a href="/incoming/{{ row.document.id }}/pdf" target="_blank" rel="noopener noreferrer">PDF openen</a>{% endif %}
+      </td>
+      <td>{{ row.lot.status }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </section>
 <section>
   <h2>5. Werkregister / voorraadbewegingen</h2>

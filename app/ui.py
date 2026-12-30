@@ -29,6 +29,8 @@ from app.models import (
     FermenterTransfer,
     FinishedGoodLot,
     IncomingDocument,
+    Invoice,
+    InvoiceLine,
     Ingredient,
     IngredientAlias,
     IngredientLot,
@@ -278,11 +280,62 @@ def finished_context(db: Session):
     }
 
 
+def _is_pdf_document(document: IncomingDocument) -> bool:
+    return document.content_type in {"application/pdf", "application/x-pdf"} or (
+        document.content_type == "application/octet-stream"
+        and document.file_name.lower().endswith(".pdf")
+    )
+
+
 def _ingredient_lot_details(db: Session, lot: IngredientLot) -> dict:
+    ingredient = db.get(Ingredient, lot.ingredient_id)
+    document = (
+        db.get(IncomingDocument, lot.incoming_document_id)
+        if lot.incoming_document_id
+        else None
+    )
+    delivery_note_number = document.delivery_note_number if document else None
+    invoice_number = None
+    receipts = (
+        db.query(Receipt)
+        .filter_by(ingredient_lot_id=lot.id)
+        .order_by(Receipt.id.desc())
+        .all()
+    )
+    for receipt in receipts:
+        if receipt.invoice_line_id and not invoice_number:
+            invoice_line = db.get(InvoiceLine, receipt.invoice_line_id)
+            invoice = db.get(Invoice, invoice_line.invoice_id) if invoice_line else None
+            if invoice:
+                invoice_number = invoice.invoice_number
+        if receipt.incoming_document_id:
+            receipt_document = db.get(IncomingDocument, receipt.incoming_document_id)
+            if receipt_document:
+                document = document or receipt_document
+                delivery_note_number = delivery_note_number or receipt_document.delivery_note_number
+    source_reference = None
+    if not delivery_note_number and not invoice_number:
+        receipt_movements = (
+            db.query(StockMovement)
+            .filter_by(ingredient_lot_id=lot.id, type="RECEIPT")
+            .order_by(StockMovement.id)
+            .all()
+        )
+        for movement in receipt_movements:
+            if movement.reference and not movement.reference.startswith("LOT:"):
+                source_reference = movement.reference
+                break
     return {
         "lot": lot,
-        "ingredient": db.get(Ingredient, lot.ingredient_id),
+        "ingredient": ingredient,
         "supplier": db.get(Supplier, lot.supplier_id) if lot.supplier_id else None,
+        "document": document,
+        "delivery_note_number": delivery_note_number,
+        "invoice_number": invoice_number,
+        "source_reference": source_reference,
+        "pdf_available": bool(document and _is_pdf_document(document)),
+        "balance": services.lot_balance(db, lot.id),
+        "unit": ingredient.unit if ingredient else "",
     }
 
 
@@ -2027,6 +2080,28 @@ async def import_incoming_file(
         f"{summary['lots_created']} nieuwe lot(s), {summary['lots_supplemented']} aangevuld lot(len)."
     )
     return RedirectResponse(url=f"/incoming?section=overview&message={quote(message)}", status_code=303)
+
+
+@router.get(
+    "/incoming/{document_id}/pdf",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def incoming_document_pdf(document_id: int, db: Session = Depends(get_db)):
+    document = db.get(IncomingDocument, document_id)
+    if document is None:
+        return Response("Document not found", status_code=404)
+    if not _is_pdf_document(document):
+        return Response("PDF not found", status_code=404)
+    filename = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(document.file_name).name) or "document.pdf"
+    return Response(
+        content=document.file_data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/incoming/{document_id}", include_in_schema=False)
