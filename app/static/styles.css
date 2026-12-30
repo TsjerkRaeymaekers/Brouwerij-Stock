@@ -956,6 +956,16 @@ ol {
   font-size: 1.05rem;
 }
 
+.tank-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0.5rem 0 0.85rem;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-bg);
+}
+
 .tank-gauge {
   height: 0.65rem;
   margin: 0.75rem 0;

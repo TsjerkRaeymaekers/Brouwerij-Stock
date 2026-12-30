@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import quote, urlencode
+from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
@@ -252,20 +253,23 @@ def _current_batch_for_fermenter(db: Session, fermenter_id: int) -> Batch | None
     return None
 
 
+def fermenter_row(db: Session, fermenter: Fermenter) -> dict:
+    volume = services.fermenter_volume(db, fermenter.id)
+    capacity = services.dec(fermenter.capacity_l)
+    return {
+        "fermenter": fermenter,
+        "volume": volume,
+        "volume_percent": float(volume / capacity * 100) if capacity else 0,
+        "current_batch": _current_batch_for_fermenter(db, fermenter.id),
+        "loss": services.fermenter_loss_statistics(db, fermenter.id),
+    }
+
+
 def fermenter_context(db: Session):
-    rows = []
-    for fermenter in db.query(Fermenter).order_by(Fermenter.name).all():
-        volume = services.fermenter_volume(db, fermenter.id)
-        capacity = services.dec(fermenter.capacity_l)
-        rows.append(
-            {
-                "fermenter": fermenter,
-                "volume": volume,
-                "volume_percent": float(volume / capacity * 100) if capacity else 0,
-                "current_batch": _current_batch_for_fermenter(db, fermenter.id),
-                "loss": services.fermenter_loss_statistics(db, fermenter.id),
-            }
-        )
+    rows = [
+        fermenter_row(db, fermenter)
+        for fermenter in db.query(Fermenter).order_by(Fermenter.name).all()
+    ]
     return {
         "fermenter_rows": rows,
         "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
@@ -873,6 +877,81 @@ def receive_ingredient_lot_ui(
         return RedirectResponse(url="/inventory?section=lots", status_code=303)
     except BusinessRuleError as exc:
         return error_page("inventory.html", request, db, exc, inventory_context)
+
+
+def _svg_number(value) -> str:
+    text = format(services.dec(value), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text.replace(".", ",")
+
+
+def _svg_short(value, length: int = 30) -> str:
+    text = str(value or "")
+    return text if len(text) <= length else f"{text[: length - 1]}…"
+
+
+def fermenter_svg(db: Session, fermenter: Fermenter) -> str:
+    row = fermenter_row(db, fermenter)
+    tank = row["fermenter"]
+    batch = row["current_batch"]
+    volume_percent = max(0, min(100, row["volume_percent"]))
+    fill_height = 120 * volume_percent / 100
+    fill_y = 185 - fill_height
+    cip = (
+        "vereist"
+        if tank.cip_required
+        else (f"uitgevoerd {tank.cip_completed_at:%d-%m-%Y}" if tank.cip_completed_at else "niet vereist")
+    )
+    disinfection = (
+        f"gedesinfecteerd {tank.disinfected_at:%d-%m-%Y}"
+        if tank.disinfected_at
+        else "niet geregistreerd"
+    )
+    title = xml_escape(_svg_short(tank.name, 34))
+    batch_text = xml_escape(_svg_short(batch.batch_number if batch else "geen actieve batch", 28))
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="tank-title tank-desc" data-fermenter-id="{tank.id}">
+  <title id="tank-title">CCT-tank {title}</title>
+  <desc id="tank-desc">Generieke CCT-tank met volume, batch, CIP, desinfectie en verliesinformatie.</desc>
+  <rect width="640" height="360" rx="16" fill="#f6f3ed"/>
+  <text x="24" y="36" fill="#332219" font-family="sans-serif" font-size="23" font-weight="700">CCT-tank {title}</text>
+  <g transform="translate(25 52)" stroke="#573c2b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M140 5 V28 M105 28 H175 M140 5 V-5" fill="none"/>
+    <rect x="45" y="35" width="190" height="150" rx="35" fill="#dbe7ef"/>
+    <path d="M45 185 H235 L140 260 Z" fill="#dbe7ef"/>
+    <rect x="55" y="{fill_y:.2f}" width="170" height="{fill_height:.2f}" rx="20" fill="#b7791f" stroke="none" opacity="0.65"/>
+    <path d="M75 250 L60 295 M205 250 L220 295 M52 295 H228" fill="none"/>
+    <circle cx="140" cy="92" r="24" fill="#fffdf9"/>
+    <path d="M140 92 L153 79 M112 150 H168 M112 165 H168" fill="none" stroke="#6b625a"/>
+    <path d="M235 80 H270 V220 H235" fill="none" stroke="#166534"/>
+  </g>
+  <rect x="310" y="55" width="305" height="265" rx="12" fill="#fffdf9" stroke="#ded5c8"/>
+  <g fill="#292524" font-family="sans-serif" font-size="16">
+    <text x="330" y="88">Volume: {_svg_number(row['volume'])} / {_svg_number(tank.capacity_l)} l</text>
+    <text x="330" y="122">Batch: {batch_text}</text>
+    <text x="330" y="156">CIP: {xml_escape(cip)}</text>
+    <text x="330" y="190">Desinfectie: {xml_escape(disinfection)}</text>
+    <text x="330" y="224">Verlies: {_svg_number(row['loss']['total_l'])} l</text>
+    <text x="330" y="258">Gem. per batch: {_svg_number(row['loss']['average_per_batch_l'])} l</text>
+    <text x="330" y="292" fill="#6b625a" font-size="13">{_svg_number(volume_percent)}% van de capaciteit gevuld</text>
+  </g>
+</svg>"""
+
+
+@router.get(
+    "/fermenters/{fermenter_id}/image.svg",
+    include_in_schema=False,
+    dependencies=[Depends(require_loopback)],
+)
+def fermenter_image_svg(fermenter_id: int, db: Session = Depends(get_db)):
+    fermenter = db.get(Fermenter, fermenter_id)
+    if fermenter is None:
+        return Response("Fermenter not found", status_code=404)
+    return Response(
+        content=fermenter_svg(db, fermenter),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/fermenters", include_in_schema=False)

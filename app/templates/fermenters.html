@@ -31,6 +31,7 @@
   {% set tank = row.fermenter %}
   <article class="tank-card">
     <h3>{{ tank.name }}</h3>
+    <img class="tank-image" src="/fermenters/{{ tank.id }}/image.svg?v=workflow-7" alt="CCT-tank {{ tank.name }} met volume, batch, CIP, desinfectie en verliesinformatie" loading="lazy">
     <div class="tank-gauge" role="img" aria-label="{{ row.volume_percent }} procent van de capaciteit gevuld">
       <span style="width: {{ [row.volume_percent, 100]|min }}%"></span>
     </div>

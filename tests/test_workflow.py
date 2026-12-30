@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from xml.etree import ElementTree
 
 from app import services
 from app.models import (
@@ -455,3 +456,24 @@ def test_bulk_and_release_ui_accept_liters(db, client):
     release = db.query(ReleaseForConsumption).filter_by(finished_good_lot_id=lot.id).one()
     assert release.quantity_l == Decimal("400")
     assert release.bulk is True
+
+
+def test_generated_cct_tank_svg_contains_live_information(db, client):
+    master = seed_master_data(db)
+    master["fermenter"].name = "FV <1> & Co"
+    db.commit()
+    make_batch(db, master, "SVG-TANK")
+    response = client.get(f"/fermenters/{master['fermenter'].id}/image.svg")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert response.headers["cache-control"] == "no-cache"
+    root = ElementTree.fromstring(response.content)
+    assert root.tag == "{http://www.w3.org/2000/svg}svg"
+    assert "FV &lt;1&gt; &amp; Co" in response.text
+    assert "SVG-TANK" in response.text
+    assert "Volume:" in response.text
+    assert "CIP:" in response.text
+    page = client.get("/fermenters?section=overview")
+    assert page.status_code == 200
+    assert 'class="tank-image"' in page.text
+    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-7" in page.text
