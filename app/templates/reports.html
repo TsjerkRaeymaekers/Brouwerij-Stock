@@ -17,9 +17,9 @@
 </div>
 <h2 id="werkregister">Werkregister / movement log</h2>
 <table>
-  <thead><tr><th>ID</th><th>Type</th><th>Datum</th><th>Hoeveelheid</th><th>Eenheid</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Referentie</th></tr></thead>
+  <thead><tr><th>ID</th><th>Type</th><th>Item</th><th>Datum</th><th>Hoeveelheid</th><th>Eenheid</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Referentie</th></tr></thead>
   <tbody>
-  {% for movement in movements %}<tr><td>{{ movement.id }}</td><td>{{ movement.type }}</td><td>{{ movement.occurred_at }}</td><td>{{ movement.quantity }}</td><td>{{ movement.unit }}</td><td>{{ movement.ingredient_lot_id or '' }}</td><td>{{ movement.finished_good_lot_id or '' }}</td><td>{{ movement.batch_id or '' }}</td><td>{{ movement.reference or '' }}</td></tr>{% endfor %}
+  {% for row in movement_rows %}<tr><td>{{ row.movement.id }}</td><td>{{ row.movement.type }}</td><td>{{ row.item_name or '—' }}</td><td>{{ row.movement.occurred_at }}</td><td>{{ row.movement.quantity }}</td><td>{{ row.movement.unit }}</td><td>{{ row.ingredient_lot.lot_code if row.ingredient_lot else '—' }}</td><td>{{ row.finished_lot.lot_code if row.finished_lot else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.movement.reference or '—' }}</td></tr>{% endfor %}
   </tbody>
 </table>
 {% endblock %}

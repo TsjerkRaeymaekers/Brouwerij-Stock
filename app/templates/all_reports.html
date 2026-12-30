@@ -40,22 +40,22 @@
 <section>
   <h2>4. Voorraadfiche grondstoffen</h2>
   <table><thead><tr><th>Lot</th><th>Grondstof</th><th>Leverancier</th><th>Houdbaar tot</th><th>Bron document</th><th>Status</th></tr></thead><tbody>
-  {% for lot in lots %}<tr><td>{{ lot.lot_code }}</td><td>{{ lot.ingredient_id }}</td><td>{{ lot.supplier_id or '—' }}</td><td>{{ lot.expiry_date or '—' }}</td><td>{{ lot.incoming_document_id or '—' }}</td><td>{{ lot.status }}</td></tr>{% endfor %}
+  {% for row in lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.ingredient.name if row.ingredient else '—' }}</td><td>{{ row.supplier.name if row.supplier else '—' }}</td><td>{{ row.lot.expiry_date or '—' }}</td><td>{{ row.lot.incoming_document_id or '—' }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section>
   <h2>5. Werkregister / voorraadbewegingen</h2>
-  <table><thead><tr><th>Datum</th><th>Type</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Hoeveelheid</th><th>Eenheid</th><th>Referentie</th></tr></thead><tbody>
-  {% for movement in movements %}<tr><td>{{ movement.occurred_at }}</td><td>{{ movement.type }}</td><td>{{ movement.ingredient_lot_id or '—' }}</td><td>{{ movement.finished_good_lot_id or '—' }}</td><td>{{ movement.batch_id or '—' }}</td><td>{{ movement.quantity }}</td><td>{{ movement.unit }}</td><td>{{ movement.reference or '—' }}</td></tr>{% endfor %}
+  <table><thead><tr><th>Datum</th><th>Type</th><th>Item</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Hoeveelheid</th><th>Eenheid</th><th>Referentie</th></tr></thead><tbody>
+  {% for row in movement_rows %}<tr><td>{{ row.movement.occurred_at }}</td><td>{{ row.movement.type }}</td><td>{{ row.item_name or '—' }}</td><td>{{ row.ingredient_lot.lot_code if row.ingredient_lot else '—' }}</td><td>{{ row.finished_lot.lot_code if row.finished_lot else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.movement.quantity }}</td><td>{{ row.movement.unit }}</td><td>{{ row.movement.reference or '—' }}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section>
   <h2>6. Voorraadfiche eindproducten en uitslag tot verbruik</h2>
-  <table><thead><tr><th>Eindproductlot</th><th>Batch</th><th>Aantal</th><th>Volume per eenheid (l)</th><th>Status</th></tr></thead><tbody>
-  {% for lot in finished_lots %}<tr><td>{{ lot.lot_code }}</td><td>{{ lot.batch_id }}</td><td>{{ lot.quantity }}</td><td>{{ lot.unit_volume_l }}</td><td>{{ lot.status }}</td></tr>{% endfor %}
+  <table><thead><tr><th>Eindproductlot</th><th>Bier</th><th>Batch</th><th>Aantal</th><th>Volume per eenheid (l)</th><th>Status</th></tr></thead><tbody>
+  {% for row in finished_lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.lot.quantity }}</td><td>{{ row.lot.unit_volume_l }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
   </tbody></table>
-  <table><thead><tr><th>Uitslagdatum</th><th>Eindproductlot</th><th>Aantal</th><th>Bestemming</th><th>Plato gemeten</th><th>Status</th></tr></thead><tbody>
-  {% for release in releases %}<tr><td>{{ release.release_date }}</td><td>{{ release.finished_good_lot_id }}</td><td>{{ release.quantity }}</td><td>{{ release.destination_country }}</td><td>{{ release.plato_measured }}</td><td>{{ release.status }}</td></tr>{% endfor %}
+  <table><thead><tr><th>Uitslagdatum</th><th>Eindproductlot</th><th>Bier</th><th>Aantal</th><th>Bestemming</th><th>Plato gemeten</th><th>Status</th></tr></thead><tbody>
+  {% for row in release_rows %}<tr><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '—' }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.release.quantity }}</td><td>{{ row.release.destination_country }}</td><td>{{ row.release.plato_measured }}</td><td>{{ row.release.status }}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section id="verliezen">

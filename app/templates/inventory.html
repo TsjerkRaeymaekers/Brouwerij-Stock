@@ -7,6 +7,7 @@
   <a href="/inventory?section=ingredients" {% if section == 'ingredients' %}class="active" aria-current="page"{% endif %}>Fiches</a>
   <a href="/inventory?section=receipts" {% if section == 'receipts' %}class="active" aria-current="page"{% endif %}>Ontvangst</a>
   <a href="/inventory?section=aliases" {% if section == 'aliases' %}class="active" aria-current="page"{% endif %}>Aliassen</a>
+  <a href="/inventory?section=alias-overview" {% if section == 'alias-overview' %}class="active" aria-current="page"{% endif %}>Alle items en aliases</a>
   <a href="/inventory?section=lots" {% if section == 'lots' %}class="active" aria-current="page"{% endif %}>Lots</a>
 </nav>
 <h1>Grondstoffen en lots</h1>
@@ -91,6 +92,7 @@
 <section>
   <h2>Canonieke grondstoffen en aliassen</h2>
   <p class="muted">Koppel leveranciersnamen zoals ‘Pilsen MD’ of ‘Chateau Pilsen’ aan één canonieke grondstof, bijvoorbeeld ‘Pilsmout’.</p>
+  <div class="page-actions"><a class="button" href="/inventory?section=alias-overview">Alle items en aliasvoorstellen</a></div>
   <div class="cards">
     <form method="post" action="/ui/ingredients/alias">
       <h3>Alias handmatig toevoegen</h3>
@@ -120,6 +122,37 @@
     <tbody>{% for row in alias_rows %}<tr><td>{{ row.ingredient.name if row.ingredient else row.alias.ingredient_id }}</td><td>{{ row.alias.alias_name }}</td><td>{{ row.supplier.name if row.supplier else 'Alle leveranciers' }}</td><td>{{ row.alias.source }}</td></tr>{% endfor %}</tbody>
   </table>
   {% else %}<p>Nog geen aliassen geregistreerd.</p>{% endif %}
+</section>
+{% endif %}
+{% if section == 'alias-overview' %}
+<section>
+  <h2>Alle items en aliasvoorstellen</h2>
+  <p class="muted">Bekijk alle canonieke grondstoffen en hun bestaande aliassen. Gebruik het formulier om een AI-voorstel voor een leveranciersnaam op te vragen.</p>
+  <form method="post" action="/ui/ingredients/map-suggest">
+    <h3>AI-aliasvoorstel</h3>
+    <label>Naam op bon <input name="alias_name" required placeholder="Bijv. Pilsen MD"></label>
+    <label>Leverancier
+      <select name="supplier_id"><option value="">Onbekend / alle leveranciers</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit">Alias voorstellen</button>
+  </form>
+  {% if not ai_configured %}<p class="message">Voor AI-voorstellen voeg je een Mistral API key toe via <a href="/configuration?section=integrations">Instellingen</a>. Handmatig aliassen toevoegen blijft mogelijk.</p>{% endif %}
+  <h3>Alle canonieke items</h3>
+  <table>
+    <thead><tr><th>Item</th><th>Categorie</th><th>Eenheid</th><th>Bestaande aliassen</th></tr></thead>
+    <tbody>
+    {% for ingredient in ingredients %}
+    <tr>
+      <td>{{ ingredient.name }}</td>
+      <td>{{ ingredient.category }}</td>
+      <td>{{ ingredient.unit }}</td>
+      <td>{% for alias in ingredient.aliases %}<div>{{ alias.alias_name }}</div>{% else %}—{% endfor %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4">Nog geen canonieke items geregistreerd.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </section>
 {% endif %}
 {% if section == 'overview' %}

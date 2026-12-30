@@ -279,6 +279,57 @@ def test_ingredient_details_can_be_edited_inline(db, client):
     assert 'name="fermentable"' in updated.text
 
 
+def test_alias_overview_shows_all_items_and_suggestion_form(db, client):
+    pils = Ingredient(name="Alias Pilsmout", category="mout", unit="kg")
+    hop = Ingredient(name="Alias Hop", category="hop", unit="kg")
+    db.add_all([pils, hop])
+    db.flush()
+    db.add(
+        IngredientAlias(
+            ingredient_id=pils.id,
+            alias_name="Leveranciersmout",
+            normalized_name="leveranciersmout",
+            source="MANUAL",
+        )
+    )
+    db.commit()
+
+    aliases = client.get("/inventory?section=aliases")
+    assert aliases.status_code == 200
+    assert "Alle items en aliasvoorstellen" in aliases.text
+    overview = client.get("/inventory?section=alias-overview")
+    assert overview.status_code == 200
+    assert "Alias Pilsmout" in overview.text
+    assert "Alias Hop" in overview.text
+    assert "Leveranciersmout" in overview.text
+    assert 'action="/ui/ingredients/map-suggest"' in overview.text
+    assert 'name="alias_name"' in overview.text
+
+
+def test_reports_show_item_names_in_movements_and_stock_fiches(db, client):
+    seed_demo(db)
+    reports = client.get("/reports")
+    assert reports.status_code == 200
+    assert "Demo Mout" in reports.text
+    assert "Demo Blond" in reports.text
+
+    consolidated = client.get("/reports/all")
+    assert consolidated.status_code == 200
+    raw_materials = consolidated.text.split("4. Voorraadfiche grondstoffen", 1)[1].split(
+        "5. Werkregister", 1
+    )[0]
+    assert "Demo Mout" in raw_materials
+    movements = consolidated.text.split("5. Werkregister", 1)[1].split(
+        "6. Voorraadfiche", 1
+    )[0]
+    assert "Demo Mout" in movements
+    assert "Demo Blond" in movements
+    finished_goods = consolidated.text.split("6. Voorraadfiche", 1)[1].split(
+        "7. Verliezen", 1
+    )[0]
+    assert "Demo Blond" in finished_goods
+
+
 def test_workflow_sidebar_and_basislijst_sections(db, client):
     seed_demo(db)
     dashboard = client.get("/")

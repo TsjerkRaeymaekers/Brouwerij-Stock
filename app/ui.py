@@ -278,9 +278,68 @@ def finished_context(db: Session):
     }
 
 
-def reports_context(db: Session):
+def _ingredient_lot_details(db: Session, lot: IngredientLot) -> dict:
     return {
-        "movements": db.query(StockMovement).order_by(StockMovement.id.desc()).all(),
+        "lot": lot,
+        "ingredient": db.get(Ingredient, lot.ingredient_id),
+        "supplier": db.get(Supplier, lot.supplier_id) if lot.supplier_id else None,
+    }
+
+
+def _finished_lot_details(db: Session, lot: FinishedGoodLot) -> dict:
+    batch = db.get(Batch, lot.batch_id)
+    return {
+        "lot": lot,
+        "batch": batch,
+        "beer": batch.beer if batch else None,
+        "packaging": db.get(PackagingType, lot.packaging_type_id),
+    }
+
+
+def _release_details(db: Session, release: ReleaseForConsumption) -> dict:
+    lot = db.get(FinishedGoodLot, release.finished_good_lot_id)
+    batch = db.get(Batch, lot.batch_id) if lot else None
+    return {
+        "release": release,
+        "lot": lot,
+        "batch": batch,
+        "beer": batch.beer if batch else None,
+    }
+
+
+def _movement_details(db: Session, movement: StockMovement) -> dict:
+    ingredient_lot = (
+        db.get(IngredientLot, movement.ingredient_lot_id)
+        if movement.ingredient_lot_id
+        else None
+    )
+    finished_lot = (
+        db.get(FinishedGoodLot, movement.finished_good_lot_id)
+        if movement.finished_good_lot_id
+        else None
+    )
+    batch = db.get(Batch, movement.batch_id) if movement.batch_id else None
+    if batch is None and finished_lot is not None:
+        batch = db.get(Batch, finished_lot.batch_id)
+    ingredient = (
+        db.get(Ingredient, ingredient_lot.ingredient_id) if ingredient_lot else None
+    )
+    beer = batch.beer if batch else None
+    return {
+        "movement": movement,
+        "ingredient_lot": ingredient_lot,
+        "ingredient": ingredient,
+        "finished_lot": finished_lot,
+        "batch": batch,
+        "item_name": ingredient.name if ingredient else (beer.name if beer else ""),
+    }
+
+
+def reports_context(db: Session):
+    movements = db.query(StockMovement).order_by(StockMovement.id.desc()).all()
+    return {
+        "movements": movements,
+        "movement_rows": [_movement_details(db, movement) for movement in movements],
         "versions": db.query(BasislijstVersion).order_by(BasislijstVersion.id).all(),
         "declarations": db.query(ExciseDeclaration).order_by(ExciseDeclaration.id.desc()).all(),
     }
@@ -340,14 +399,20 @@ def incoming_context(db: Session):
 
 def all_reports_context(db: Session):
     basislijst = basislijst_manage_context(db)
+    lots = db.query(IngredientLot).order_by(IngredientLot.id.desc()).all()
+    finished_lots = db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all()
+    releases = db.query(ReleaseForConsumption).order_by(ReleaseForConsumption.id.desc()).all()
     return {
         **reports_context(db),
         "version_rows": basislijst["version_rows"],
         "brew_declarations": db.query(BrewDeclaration).order_by(BrewDeclaration.id.desc()).all(),
         "losses": db.query(LossEvent).order_by(LossEvent.id.desc()).all(),
-        "releases": db.query(ReleaseForConsumption).order_by(ReleaseForConsumption.id.desc()).all(),
-        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all(),
-        "lots": db.query(IngredientLot).order_by(IngredientLot.id.desc()).all(),
+        "releases": releases,
+        "release_rows": [_release_details(db, release) for release in releases],
+        "finished_lots": finished_lots,
+        "finished_lot_rows": [_finished_lot_details(db, lot) for lot in finished_lots],
+        "lots": lots,
+        "lot_rows": [_ingredient_lot_details(db, lot) for lot in lots],
         "ingredients": basislijst["ingredients"],
         "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
         "beers": basislijst["beers"],
