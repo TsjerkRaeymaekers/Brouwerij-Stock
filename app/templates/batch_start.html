@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Brouwen · {{ batch.batch_number }}{% endblock %}
+{% block content %}
+<h1>Brouwen: {{ batch.batch_number }}</h1>
+<p>Controleer het werkelijk gebrouwen volume, het gistvat en de FIFO-toewijzing voordat de voorraad wordt afgeschreven.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<div class="page-actions"><a href="/reports/brouwaangifte?beer_id={{ beer.id if beer else '' }}">Terug naar brouwaangifte</a></div>
+<form method="post" action="/ui/batches/{{ batch.id }}/start" data-brew-start-form>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <h2>1. Werkelijke productie</h2>
+  <p><strong>Bier:</strong> {{ beer.name if beer else batch.beer_id }} · <strong>Gepland:</strong> {{ batch.planned_volume_hl }} hl</p>
+  <label>Werkelijk gebrouwen volume (l)
+    <input name="actual_volume_l" type="number" min="0.001" step="0.001" value="{{ preview.volume_l }}" required>
+  </label>
+  <label>Gistvat
+    <select name="fermenter_id" required>
+      <option value="">Kies een gistvat</option>
+      {% for fermenter in fermenters %}<option value="{{ fermenter.id }}" {% if selected_fermenter_id == fermenter.id %}selected{% endif %}>{{ fermenter.name }} ({{ fermenter.capacity_l }} l)</option>{% endfor %}
+    </select>
+  </label>
+  <h2>2. Grondstoffen en FIFO-lots</h2>
+  <p class="muted">Lots worden standaard op ontvangstdatum voorgesteld. Je kunt lot, grondstof en hoeveelheid aanpassen. Post-fermentatie-ingrediënten worden pas bij het bottelen afgeschreven.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Receptuurregel</th><th>Lot / grondstof</th><th>Af te schrijven</th></tr></thead>
+      <tbody>
+      {% for row in edit_rows %}<tr>
+        <td>
+          <strong>{{ row.ingredient.name if row.ingredient else row.line.ingredient_id }}</strong><br>
+          <span class="muted">Behoefte: {{ row.required }} {{ row.unit }}</span>
+        </td>
+        <td>
+          {% if row.deferred %}
+          <span class="message">wordt bij bottelen behandeld</span>
+          {% else %}
+          <input type="hidden" name="allocation_line_id_{{ row.index }}" value="{{ row.line.id }}">
+          <select name="allocation_lot_{{ row.index }}" required>
+            <option value="">Kies een lot</option>
+            {% for option in row.lot_options %}<option value="{{ option.lot.id }}" {% if row.lot and row.lot.id == option.lot.id %}selected{% endif %}>{{ option.ingredient.name if option.ingredient else option.lot.ingredient_id }} — {{ option.lot.lot_code }} ({{ option.balance }} {{ option.ingredient.unit if option.ingredient else '' }})</option>{% endfor %}
+          </select>
+          <input type="hidden" name="allocation_type_{{ row.index }}" value="MASH">
+          {% endif %}
+        </td>
+        <td>
+          {% if row.deferred %}—{% else %}
+          <input name="allocation_quantity_{{ row.index }}" type="number" min="0.000001" step="any" value="{{ row.quantity }}" required>
+          <span class="muted">eenheid van gekozen lot</span>
+          {% endif %}
+        </td>
+      </tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <button type="submit">Brouwen registreren en stock afschrijven</button>
+</form>
+{% endblock %}

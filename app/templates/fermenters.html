@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Gistvaten · Brouwerij Stock{% endblock %}
+{% block content %}
+{% set section = request.query_params.get('section', 'all') %}
+<nav class="section-tabs" aria-label="Gistvaten secties">
+  <a href="/fermenters?section=overview" {% if section in ['all', 'overview'] %}class="active" aria-current="page"{% endif %}>Tankoverzicht</a>
+  <a href="/fermenters?section=fermenters" {% if section == 'fermenters' %}class="active" aria-current="page"{% endif %}>Gistvat toevoegen</a>
+  <a href="/fermenters?section=wip" {% if section == 'wip' %}class="active" aria-current="page"{% endif %}>Transfer en verlies</a>
+</nav>
+<h1>Gistvaten en WIP</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if section in ['all', 'fermenters'] %}
+<form method="post" action="/ui/fermenters">
+  <h2>Gistvat toevoegen</h2>
+  <label>Belastingentrepot
+    <select name="tax_warehouse_id" required>
+      {% for warehouse in warehouses %}<option value="{{ warehouse.id }}">{{ warehouse.permit_number }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Naam <input name="name" required></label>
+  <label>Capaciteit (l) <input name="capacity_l" type="number" step="0.001" required></label>
+  <label>Headspace (%) <input name="headspace_percent" type="number" step="0.1" value="30"></label>
+  <label>Serienummer <input name="serial_number"></label>
+  <button type="submit">Gistvat opslaan</button>
+</form>
+{% endif %}
+{% if section in ['all', 'overview', 'fermenters'] %}
+<h2>Tankoverzicht</h2>
+<div class="tank-grid">
+  {% for row in fermenter_rows %}
+  {% set tank = row.fermenter %}
+  <article class="tank-card" aria-label="CCT-tank {{ tank.name }}">
+    <img class="tank-image" src="/fermenters/{{ tank.id }}/image.svg?v=workflow-11" alt="CCT-tank {{ tank.name }} met biernaam, batchnummer, volume, CIP, desinfectie en verliesinformatie binnenin de tank" loading="lazy">
+    <div class="tank-actions">
+      {% if row.current_batch %}<a class="button" href="/finished-goods?section=lots&batch_id={{ row.current_batch.id }}&fermenter_id={{ tank.id }}">Bottelen</a>{% endif %}
+      <a class="button" href="/fermenters?section=wip&fermenter_id={{ tank.id }}&batch_id={{ row.current_batch.id if row.current_batch else '' }}">Transfer / verlies</a>
+    </div>
+    <details class="tank-maintenance">
+      <summary>CIP en desinfectie</summary>
+      <form method="post" action="/ui/fermenters/{{ tank.id }}/maintenance">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label>CIP
+          <select name="cip_status">
+            <option value="NO_CHANGE">Geen wijziging</option>
+            <option value="REQUIRED">CIP vereist</option>
+            <option value="DONE">CIP uitgevoerd</option>
+            <option value="NOT_REQUIRED">CIP niet vereist</option>
+          </select>
+        </label>
+        <label>Desinfectie
+          <select name="disinfection_status">
+            <option value="NO_CHANGE">Geen wijziging</option>
+            <option value="DISINFECTED">Gedesinfecteerd</option>
+            <option value="NOT_DISINFECTED">Niet gedesinfecteerd</option>
+          </select>
+        </label>
+        <button type="submit">Tankstatus opslaan</button>
+      </form>
+    </details>
+  </article>
+  {% else %}<p>Nog geen gistvaten geregistreerd.</p>{% endfor %}
+</div>
+{% endif %}
+{% if section in ['all', 'wip'] %}
+<section>
+  <h2>Transfer of leegmaken</h2>
+  <p class="muted">Kies bij een transfer of er bier achterblijft of de bron tank leeg wordt. Bij leegmaken moet het volume gelijk zijn aan de resterende tankinhoud.</p>
+  <form method="post" action="/ui/transfers" data-transfer-form>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Batch
+      <select name="batch_id" required>
+        {% for item in operational_batches %}<option value="{{ item.batch.id }}:{{ item.fermenter.id }}" data-warehouse-id="{{ item.fermenter.tax_warehouse_id }}" {% if request.query_params.get('batch_id') == item.batch.id|string and request.query_params.get('fermenter_id') == item.fermenter.id|string %}selected{% endif %}>{{ item.batch.batch_number }} — {{ item.fermenter.name }} ({{ item.volume }} l)</option>{% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type" required><option value="transfer">Transfer tussen tanks</option><option value="drain">Leegmaken / afvoeren</option><option value="fill">Vullen</option></select>
+    </label>
+    <p class="muted">Het bron-gistvat volgt uit de gekozen batch/tank.</p>
+    <input type="hidden" name="from_fermenter_id" value="">
+    <label>Naar gistvat
+      <select name="to_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}" data-warehouse-id="{{ fermenter.tax_warehouse_id }}">{{ fermenter.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Volume (l) <input name="volume_l" type="number" min="0.001" step="0.001" required></label>
+    <label>Tank na afloop
+      <select name="tank_outcome" required><option value="REMAIN">Er blijft bier achter</option><option value="EMPTY">Tank wordt leeg gemaakt</option></select>
+    </label>
+    <button type="submit">Verplaatsing opslaan</button>
+  </form>
+</section>
+<section>
+  <h2>WIP-verlies registreren</h2>
+  <p class="muted">Geef direct het verlies in, of vul het gemeten restvolume in; de applicatie berekent dan in − uit − rest − reeds geregistreerd verlies.</p>
+  <form method="post" action="/ui/wip-loss">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Batch
+      <select name="batch_id" required>{% for item in operational_batches %}<option value="{{ item.batch.id }}:{{ item.fermenter.id }}" data-warehouse-id="{{ item.fermenter.tax_warehouse_id }}" {% if request.query_params.get('batch_id') == item.batch.id|string and request.query_params.get('fermenter_id') == item.fermenter.id|string %}selected{% endif %}>{{ item.batch.batch_number }} — {{ item.fermenter.name }} ({{ item.volume }} l)</option>{% endfor %}</select>
+    </label>
+    <p class="muted">Het gistvat volgt uit de gekozen batch/tank.</p>
+    <input type="hidden" name="fermenter_id" value="">
+    <label>Verlies (l) <input name="quantity_l" type="number" min="0.001" step="0.001"></label>
+    <label>Of gemeten restvolume (l) <input name="measured_volume_l" type="number" min="0" step="0.001"></label>
+    <label>Reden <input name="reason" required></label>
+    <label>Gemeld door <input name="reported_by" required></label>
+    <button type="submit">Verlies opslaan</button>
+  </form>
+</section>
+{% endif %}
+{% if section == 'overview' %}
+<div class="cards workflow-actions">
+  <div class="card"><strong>Gistvat toevoegen</strong><p class="muted">Capaciteit en entrepot koppelen.</p><a href="/fermenters?section=fermenters">Gistvat toevoegen</a></div>
+  <div class="card"><strong>Transfer en verlies</strong><p class="muted">Verplaatsingen, leegmaken en verliezen registreren.</p><a href="/fermenters?section=wip">WIP acties openen</a></div>
+</div>
+{% endif %}
+{% if section in ['all', 'overview', 'wip'] %}
+<h2>Verplaatsingen</h2>
+<div class="table-scroll"><table>
+  <thead><tr><th>Batch</th><th>Type</th><th>Van</th><th>Naar</th><th>Volume (l)</th><th>Tank na afloop</th><th>Datum</th></tr></thead>
+  <tbody>
+  {% for transfer in transfers %}<tr><td>{{ transfer.batch_id }}</td><td>{{ transfer.type }}</td><td>{{ transfer.from_fermenter_id or '' }}</td><td>{{ transfer.to_fermenter_id or '' }}</td><td>{{ transfer.volume_l }}</td><td>{{ transfer.tank_outcome }}</td><td>{{ transfer.occurred_at }}</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

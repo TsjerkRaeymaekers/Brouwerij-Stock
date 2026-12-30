@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Basislijst · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Accijnsbasislijst rapport</h1>
+<form method="get" action="/reports/basislijst">
+  <label>Biernaam en basislijstversie
+    <select name="version_id">
+      {% for row in version_rows %}<option value="{{ row.version.id }}" {{ 'selected' if selected and selected.id == row.version.id else '' }}>{{ row.beer.name if row.beer else 'Onbekende biernaam' }} — {{ row.version.version_number }} — {{ row.version.status }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Toon</button>
+</form>
+{% if selected %}
+<section>
+  <h2>{{ beer.name if beer else 'Biernaam ontbreekt' }}</h2>
+  <p class="muted">Alleen vergistbare grondstoffen voor de accijnsadministratie. De volledige receptuur met hop, gist en andere niet-vergistbare ingrediënten blijft beschikbaar via <a href="/basislijsten?section=receptuur">Basislijsten</a>.</p>
+  <p>
+    <strong>Naam bier:</strong> {{ beer.name if beer else '—' }}<br>
+    <strong>Basislijstversie:</strong> {{ selected.version_number }} · <strong>Status:</strong> {{ selected.status }}<br>
+    <strong>Graden Plato:</strong> {{ beer.plato if beer and beer.plato is not none else '—' }} · <strong>Geldig vanaf:</strong> {{ selected.effective_from }}
+    {% if selected.effective_to %} · <strong>Tot:</strong> {{ selected.effective_to }}{% endif %}
+    {% if selected.document_reference %} · <strong>Document:</strong> {{ selected.document_reference }}{% endif %}
+  </p>
+  {% if excise_lines %}
+  <table>
+    <thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Na gisting</th></tr></thead>
+    <tbody>
+    {% for row in excise_lines %}<tr><td>{{ row.ingredient.name }}</td><td>{{ row.line.quantity_per_hl }}</td><td>{{ row.line.unit }}</td><td>{{ 'Ja' if row.line.post_fermentation else 'Nee' }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Geen vergistbare grondstoffen gemarkeerd voor deze basislijst.</p>{% endif %}
+</section>
+{% else %}<p>Geen basislijst beschikbaar.</p>{% endif %}
+{% endblock %}

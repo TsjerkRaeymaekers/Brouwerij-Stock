@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Alle accijnsrapporten · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Alle accijnsrapporten</h1>
+<p>Geconsolideerd overzicht voor de Belgische accijnsadministratie. Gebruik de aparte rapporten voor de officiële formulierindeling.</p>
+<div class="page-actions">
+  <a href="/reports">Rapportcatalogus</a>
+  <a href="/reports/brouwaangifte">Brouwaangifte pagina</a>
+  <a href="/reports/basis-lijsten/pdf">Download alle basislijstversies (PDF)</a>
+  <a href="/reports/verliezen">Verliezen pagina</a>
+  <button type="button" onclick="window.print()">Afdrukken</button>
+</div>
+<section>
+  <h2>1. Brouwerij- en kleinebrouwerijgegevens</h2>
+  <table><thead><tr><th>Naam</th><th>Ondernemingsnummer</th><th>Adres</th><th>Jaarproductie (hl)</th><th>Kleine onafhankelijke brouwerij</th></tr></thead><tbody>
+  {% for brewery in breweries %}<tr><td>{{ brewery.name }}</td><td>{{ brewery.enterprise_number or '—' }}</td><td>{{ brewery.address or '—' }}</td><td>{{ brewery.annual_production_hl }}</td><td>{{ 'Ja' if brewery.independent_small_brewery else 'Nee' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>2. Accijnsbasislijsten / vergistbare grondstoffen</h2>
+  <p class="muted">Alleen vergistbare ingrediënten; de volledige receptuur staat in Basislijsten.</p>
+  {% for row in version_rows %}
+  <h3>{{ row.beer.name }} — {{ row.version.version_number }} ({{ row.version.status }})</h3>
+  <p>Graden Plato: {{ row.beer.plato or '—' }} · Van kracht vanaf {{ row.version.effective_from }}</p>
+  <table><thead><tr><th>Grondstof</th><th>Hoeveelheid per hl</th><th>Eenheid</th><th>Aard / na gisting</th></tr></thead><tbody>
+  {% for line in row.excise_lines %}<tr><td>{{ line.ingredient.name }}</td><td>{{ line.line.quantity_per_hl }}</td><td>{{ line.line.unit }}</td><td>{{ 'Toevoeging na gisting' if line.line.post_fermentation else 'Vergistbare grondstof' }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p>Geen basislijsten geregistreerd.</p>{% endfor %}
+</section>
+<section id="brouwaangifte">
+  <h2>3. Brouwaangifte</h2>
+  <table><thead><tr><th>Aangiftenummer</th><th>Batch</th><th>Status</th><th>Ingediend</th><th>Document</th></tr></thead><tbody>
+  {% for declaration in brew_declarations %}<tr><td>{{ declaration.declaration_number }}</td><td>{{ declaration.batch_id }}</td><td>{{ declaration.status }}</td><td>{{ declaration.submitted_at or '—' }}</td><td>{{ declaration.document_reference or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+  <h3>Batches</h3>
+  <table><thead><tr><th>Batchnummer</th><th>Naam bier</th><th>Productiedatum</th><th>Gepland volume (hl)</th><th>Definitief Plato</th><th>Status</th></tr></thead><tbody>
+  {% for batch in batches %}<tr><td>{{ batch.batch_number }}</td><td>{{ batch.beer.name if batch.beer else batch.beer_id }}</td><td>{{ batch.production_date }}</td><td>{{ batch.planned_volume_hl }}</td><td>{{ batch.final_plato or '—' }}</td><td>{{ batch.status }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>4. Voorraadfiche grondstoffen</h2>
+  <p class="muted">Alleen vergistbare grondstoffen.</p>
+  <table>
+    <thead><tr><th>Lot</th><th>Grondstof</th><th>Hoeveelheid</th><th>Eenheid</th><th>Leverancier</th><th>Houdbaar tot</th><th>Bron document</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for row in lot_rows %}
+    <tr>
+      <td>{{ row.lot.lot_code }}</td>
+      <td>{{ row.ingredient.name if row.ingredient else '—' }}</td>
+      <td>{{ row.balance }}</td>
+      <td>{{ row.unit }}</td>
+      <td>{{ row.supplier.name if row.supplier else '—' }}</td>
+      <td>{{ row.lot.expiry_date or '—' }}</td>
+      <td>
+        {% if row.delivery_note_number %}<div>{% if row.document and row.document.document_type == 'INVOICE' %}Factuur{% else %}Leveringsbon{% endif %} {{ row.delivery_note_number }}</div>{% endif %}
+        {% if row.invoice_number %}<div>Factuur {{ row.invoice_number }}</div>{% endif %}
+        {% if not row.delivery_note_number and not row.invoice_number %}
+          {% if row.source_reference %}<div>Referentie {{ row.source_reference }}</div>{% elif row.document %}<div>{{ row.document.file_name }}</div>{% else %}—{% endif %}
+        {% endif %}
+        {% if row.pdf_available %}<a href="/incoming/{{ row.document.id }}/pdf" target="_blank" rel="noopener noreferrer">PDF openen</a>{% endif %}
+      </td>
+      <td>{{ row.lot.status }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section>
+  <h2>5. Werkregister / voorraadbewegingen</h2>
+  <p class="muted">Alleen bewegingen van vergistbare grondstoffen en eindproducten.</p>
+  <table><thead><tr><th>Datum</th><th>Type</th><th>Item</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Hoeveelheid</th><th>Eenheid</th><th>Referentie</th></tr></thead><tbody>
+  {% for row in movement_rows %}<tr><td>{{ row.movement.occurred_at }}</td><td>{{ row.movement.type }}</td><td>{{ row.item_name or '—' }}</td><td>{{ row.ingredient_lot.lot_code if row.ingredient_lot else '—' }}</td><td>{{ row.finished_lot.lot_code if row.finished_lot else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.movement.quantity }}</td><td>{{ row.movement.unit }}</td><td>{{ row.movement.reference or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>6. Voorraadfiche eindproducten en uitslag tot verbruik</h2>
+  <table><thead><tr><th>Eindproductlot</th><th>Bier</th><th>Batch</th><th>Locatie</th><th>Aantal</th><th>Volume per eenheid (l)</th><th>Hergisting / bulk</th><th>Status</th></tr></thead><tbody>
+  {% for row in finished_lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.location.name if row.location else '—' }}</td><td>{{ row.lot.quantity }}</td><td>{{ row.lot.unit_volume_l }}</td><td>{{ 'Hergisting' if row.lot.hergisting else '—' }} / {{ 'Bulk' if row.lot.bulk else 'Verpakt' }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
+  </tbody></table>
+  <table><thead><tr><th>Uitslagdatum</th><th>Eindproductlot</th><th>Bier</th><th>Locatie</th><th>Aantal</th><th>Volume (l)</th><th>Bestemming</th><th>Plato gemeten</th><th>Status</th></tr></thead><tbody>
+  {% for row in release_rows %}<tr><td>{{ row.release.release_date }}</td><td>{{ row.lot.lot_code if row.lot else '—' }}</td><td>{{ row.beer.name if row.beer else '—' }}</td><td>{{ row.location.name if row.location else '—' }}</td><td>{{ row.release.quantity }}</td><td>{{ row.release.quantity_l or (row.release.quantity * row.lot.unit_volume_l if row.lot else '') }}</td><td>{{ row.release.destination_country }}</td><td>{{ row.release.plato_measured }}</td><td>{{ row.release.status }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section id="verliezen">
+  <h2>7. Verliezen en meldingen</h2>
+  <table><thead><tr><th>Gemeld</th><th>Batch</th><th>Gistvat</th><th>Hoeveelheid</th><th>Eenheid</th><th>Reden</th><th>Gemeld door</th><th>Autoriteit</th></tr></thead><tbody>
+  {% for loss in losses %}<tr><td>{{ loss.reported_at }}</td><td>{{ loss.batch_id or '—' }}</td><td>{{ loss.fermenter_id or '—' }}</td><td>{{ loss.quantity }}</td><td>{{ loss.unit }}</td><td>{{ loss.reason }}</td><td>{{ loss.reported_by }}</td><td>{{ loss.authority_reference or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section>
+  <h2>8. AC4-aangifte en accijnsberekening</h2>
+  {% for declaration in declarations %}
+  <h3>AC4 {{ declaration.ac4_number or declaration.id }} — {{ declaration.status }}</h3>
+  <p>Totaal €{{ declaration.total_amount }} · Betaling uiterlijk {{ declaration.payment_due_date }}</p>
+  <table><thead><tr><th>Belastbare liters</th><th>Plato-categorie</th><th>hl°Plato</th><th>Tarief</th><th>Verpakkingsheffing</th><th>Totaal</th></tr></thead><tbody>
+  {% for line in declaration.lines %}<tr><td>{{ line.taxable_liters }}</td><td>{{ line.plato_category }}</td><td>{{ line.hl_plato }}</td><td>€{{ line.total_rate or '—' }}</td><td>€{{ line.packaging_amount }}</td><td>€{{ line.total_amount }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p>Geen AC4-aangiften geregistreerd.</p>{% endfor %}
+</section>
+{% endblock %}

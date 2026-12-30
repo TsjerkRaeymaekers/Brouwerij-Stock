@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Traceerbaarheid · Brouwerij Stock{% endblock %}
+{% block content %}
+<h1>Traceerbaarheid</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="get" action="/traceability">
+  <h2>Van grondstoflot naar eindproduct</h2>
+  <label>Grondstoflot
+    <select name="ingredient_lot_id" required>
+      {% for lot in ingredient_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Traceer voorwaarts</button>
+</form>
+<form method="get" action="/traceability">
+  <h2>Van eindproductlot naar grondstoflots</h2>
+  <label>Eindproductlot
+    <select name="finished_good_lot_id" required>
+      {% for lot in finished_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Traceer achterwaarts</button>
+</form>
+{% if result %}<h2>Resultaat</h2><pre>{{ result | tojson(indent=2) }}</pre>{% endif %}
+{% endblock %}
