@@ -330,6 +330,42 @@ def test_reports_show_item_names_in_movements_and_stock_fiches(db, client):
     assert "Demo Blond" in finished_goods
 
 
+def test_excise_reports_exclude_non_fermentable_stock(db, client):
+    seed_demo(db)
+    mout = db.query(Ingredient).filter_by(name="Demo Mout").one()
+    hop = db.query(Ingredient).filter_by(name="Demo Hop").one()
+    mout.fermentable = True
+    hop.fermentable = False
+    db.commit()
+
+    reports = client.get("/reports")
+    assert reports.status_code == 200
+    assert "Demo Mout" in reports.text
+    assert "Demo Hop" not in reports.text
+    assert "Demo Blond" in reports.text
+
+    consolidated = client.get("/reports/all")
+    raw_materials = consolidated.text.split("4. Voorraadfiche grondstoffen", 1)[1].split(
+        "5. Werkregister", 1
+    )[0]
+    assert "Demo Mout" in raw_materials
+    assert "Demo Hop" not in raw_materials
+    movements = consolidated.text.split("5. Werkregister", 1)[1].split(
+        "6. Voorraadfiche", 1
+    )[0]
+    assert "Demo Mout" in movements
+    assert "Demo Hop" not in movements
+    assert "Demo Blond" in movements
+
+
+def test_dashboard_links_to_mistral_admin_panel(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Mistral PAYG-budget" in response.text
+    assert "https://admin.mistral.ai/organization/usage" in response.text
+    assert "https://admin.mistral.ai/organization/spending-limits" in response.text
+
+
 def test_workflow_sidebar_and_basislijst_sections(db, client):
     seed_demo(db)
     dashboard = client.get("/")

@@ -337,9 +337,16 @@ def _movement_details(db: Session, movement: StockMovement) -> dict:
 
 def reports_context(db: Session):
     movements = db.query(StockMovement).order_by(StockMovement.id.desc()).all()
+    movement_rows = [_movement_details(db, movement) for movement in movements]
+    movement_rows = [
+        row
+        for row in movement_rows
+        if row["finished_lot"] is not None
+        or (row["ingredient"] is not None and row["ingredient"].fermentable)
+    ]
     return {
-        "movements": movements,
-        "movement_rows": [_movement_details(db, movement) for movement in movements],
+        "movements": [row["movement"] for row in movement_rows],
+        "movement_rows": movement_rows,
         "versions": db.query(BasislijstVersion).order_by(BasislijstVersion.id).all(),
         "declarations": db.query(ExciseDeclaration).order_by(ExciseDeclaration.id.desc()).all(),
     }
@@ -400,6 +407,12 @@ def incoming_context(db: Session):
 def all_reports_context(db: Session):
     basislijst = basislijst_manage_context(db)
     lots = db.query(IngredientLot).order_by(IngredientLot.id.desc()).all()
+    lot_rows = [_ingredient_lot_details(db, lot) for lot in lots]
+    lot_rows = [
+        row
+        for row in lot_rows
+        if row["ingredient"] is not None and row["ingredient"].fermentable
+    ]
     finished_lots = db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all()
     releases = db.query(ReleaseForConsumption).order_by(ReleaseForConsumption.id.desc()).all()
     return {
@@ -411,8 +424,8 @@ def all_reports_context(db: Session):
         "release_rows": [_release_details(db, release) for release in releases],
         "finished_lots": finished_lots,
         "finished_lot_rows": [_finished_lot_details(db, lot) for lot in finished_lots],
-        "lots": lots,
-        "lot_rows": [_ingredient_lot_details(db, lot) for lot in lots],
+        "lots": [row["lot"] for row in lot_rows],
+        "lot_rows": lot_rows,
         "ingredients": basislijst["ingredients"],
         "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
         "beers": basislijst["beers"],

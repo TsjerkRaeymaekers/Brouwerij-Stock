@@ -39,12 +39,14 @@
 </section>
 <section>
   <h2>4. Voorraadfiche grondstoffen</h2>
+  <p class="muted">Alleen vergistbare grondstoffen.</p>
   <table><thead><tr><th>Lot</th><th>Grondstof</th><th>Leverancier</th><th>Houdbaar tot</th><th>Bron document</th><th>Status</th></tr></thead><tbody>
   {% for row in lot_rows %}<tr><td>{{ row.lot.lot_code }}</td><td>{{ row.ingredient.name if row.ingredient else '—' }}</td><td>{{ row.supplier.name if row.supplier else '—' }}</td><td>{{ row.lot.expiry_date or '—' }}</td><td>{{ row.lot.incoming_document_id or '—' }}</td><td>{{ row.lot.status }}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section>
   <h2>5. Werkregister / voorraadbewegingen</h2>
+  <p class="muted">Alleen bewegingen van vergistbare grondstoffen en eindproducten.</p>
   <table><thead><tr><th>Datum</th><th>Type</th><th>Item</th><th>Grondstoflot</th><th>Eindproductlot</th><th>Batch</th><th>Hoeveelheid</th><th>Eenheid</th><th>Referentie</th></tr></thead><tbody>
   {% for row in movement_rows %}<tr><td>{{ row.movement.occurred_at }}</td><td>{{ row.movement.type }}</td><td>{{ row.item_name or '—' }}</td><td>{{ row.ingredient_lot.lot_code if row.ingredient_lot else '—' }}</td><td>{{ row.finished_lot.lot_code if row.finished_lot else '—' }}</td><td>{{ row.batch.batch_number if row.batch else '—' }}</td><td>{{ row.movement.quantity }}</td><td>{{ row.movement.unit }}</td><td>{{ row.movement.reference or '—' }}</td></tr>{% endfor %}
   </tbody></table>
