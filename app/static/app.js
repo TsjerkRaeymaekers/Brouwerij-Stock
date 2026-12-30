@@ -226,3 +226,30 @@ if (bottlingForm) {
   });
   updateBottling();
 }
+
+const setupWarehouseFilter = (form, targetName) => {
+  const batchSelect = form.querySelector('select[name="batch_id"]');
+  const targetSelect = form.querySelector(`select[name="${targetName}"]`);
+  if (!batchSelect || !targetSelect) return;
+  const update = () => {
+    const warehouseId = batchSelect.selectedOptions[0]?.dataset.warehouseId || "";
+    let selectedDisabled = false;
+    [...targetSelect.options].forEach((option) => {
+      if (!option.value) return;
+      const disabled = Boolean(warehouseId && option.dataset.warehouseId !== warehouseId);
+      option.hidden = disabled;
+      option.disabled = disabled;
+      if (disabled && option.selected) selectedDisabled = true;
+    });
+    if (selectedDisabled) targetSelect.value = "";
+  };
+  batchSelect.addEventListener("change", update);
+  update();
+};
+
+document.querySelectorAll("[data-bottling-form], [data-bulk-form]").forEach((form) => {
+  setupWarehouseFilter(form, "storage_location_id");
+});
+document.querySelectorAll("[data-transfer-form]").forEach((form) => {
+  setupWarehouseFilter(form, "to_fermenter_id");
+});

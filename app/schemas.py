@@ -226,6 +226,7 @@ class BottlingAromaCreate(BaseSchema):
 
 class FinishedGoodLotCreate(BaseSchema):
     batch_id: int
+    fermenter_id: int | None = None
     packaging_type_id: int | None = None
     packaging_code: str | None = None
     lot_code: str | None = None

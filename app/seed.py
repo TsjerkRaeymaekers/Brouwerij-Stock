@@ -204,6 +204,7 @@ def seed_demo(db: Session) -> None:
             packaging_type_id=packaging.id,
             lot_code="DEMO-FG-001",
             quantity=400,
+            tank_outcome="EMPTY",
         ),
     )
     services.create_release(

@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models import (
-    BasislijstLine,
     BasislijstVersion,
     Batch,
     BatchIngredientAllocation,
@@ -133,7 +132,11 @@ def create_customs_office_api(payload: CustomsOfficeCreate, db: Session = Depend
     return model_dict(services.save_customs_office(db, payload))
 
 
-register_create_route("/api/v1/fermenters", Fermenter, FermenterCreate)
+@app.post("/api/v1/fermenters", status_code=201)
+def create_fermenter_api(payload: FermenterCreate, db: Session = Depends(get_db)):
+    return model_dict(services.create_fermenter(db, payload))
+
+
 register_create_route("/api/v1/ingredients", Ingredient, IngredientCreate)
 register_create_route("/api/v1/beer-types", Beer, BeerCreate)
 
@@ -148,7 +151,12 @@ def create_basislijst_version_api(payload: BasislijstVersionCreate, db: Session 
     return model_dict(services.create_basislijst_version(db, payload))
 
 
-register_create_route("/api/v1/basislijst-lines", BasislijstLine, BasislijstLineCreate)
+@app.post("/api/v1/basislijst-lines", status_code=201)
+def create_basislijst_line_api(payload: BasislijstLineCreate, db: Session = Depends(get_db)):
+    lines = services.create_basislijst_lines(db, [payload])
+    return model_dict(lines[0])
+
+
 register_create_route("/api/v1/packaging-types", PackagingType, PackagingTypeCreate)
 register_create_route("/api/v1/excise-rate-versions", ExciseRateVersion, ExciseRateVersionCreate)
 register_create_route("/api/v1/plato-categories", PlatoCategory, PlatoCategoryCreate)
@@ -360,7 +368,7 @@ def batch_ui_context(db: Session):
     return {
         "batches": db.query(Batch).order_by(Batch.id.desc()).all(),
         "beers": db.query(Beer).order_by(Beer.name).all(),
-        "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
+        "fermenters": services.active_fermenters(db),
         "fermenter_names": {
             fermenter.id: fermenter.name for fermenter in db.query(Fermenter).all()
         },
@@ -424,14 +432,17 @@ def batch_start_context(db: Session, batch_id: int):
     if batch.status != "PLANNED":
         raise BusinessRuleError("BATCH_NOT_PLANNED", "Only a planned batch can be started")
     preview = services.preview_batch_production(db, batch)
-    lot_options = [
-        {
-            "lot": lot,
-            "ingredient": db.get(Ingredient, lot.ingredient_id),
-            "balance": services.lot_balance(db, lot.id),
-        }
-        for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all()
-    ]
+    lot_options = []
+    for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all():
+        balance = services.lot_balance(db, lot.id)
+        if balance > 0:
+            lot_options.append(
+                {
+                    "lot": lot,
+                    "ingredient": db.get(Ingredient, lot.ingredient_id),
+                    "balance": balance,
+                }
+            )
     edit_rows = []
     for row in preview["rows"]:
         base = {
@@ -475,7 +486,11 @@ def batch_start_context(db: Session, batch_id: int):
         "preview": preview,
         "edit_rows": edit_rows,
         "lot_options": lot_options,
-        "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
+        "fermenters": [
+            fermenter
+            for fermenter in services.active_fermenters(db)
+            if services.fermenter_batch_conflict(db, fermenter.id, exclude_batch_id=batch.id) is None
+        ],
         "selected_fermenter_id": batch.fermenter_id,
     }
 

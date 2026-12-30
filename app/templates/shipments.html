@@ -26,7 +26,7 @@
   <label>Datum <input name="shipment_date" type="date" required></label>
   <label>Referentie <input name="reference"></label>
   <label>Eindproductlot
-    <select name="finished_good_lot_id" required>{% for lot in finished_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }}</option>{% endfor %}</select>
+    <select name="finished_good_lot_id" required>{% for row in finished_lot_rows %}<option value="{{ row.lot.id }}">{{ row.lot.lot_code }} — {{ row.available }} verpakkingen beschikbaar</option>{% endfor %}</select>
   </label>
   <label>Aantal <input name="quantity" type="number" min="1" required></label>
   <button type="submit">Levering opslaan</button>

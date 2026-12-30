@@ -60,6 +60,7 @@ from app.schemas import (
     BatchStartCreate,
     BrewfatherRecipe,
     CustomsOfficeCreate,
+    FermenterCreate,
     FermenterTransferCreate,
     FinishedGoodLotCreate,
     IncomingRow,
@@ -172,6 +173,48 @@ def fermenter_volume(db: Session, fermenter_id: int) -> Decimal:
     return volume
 
 
+def batch_tank_volume(db: Session, batch_id: int, fermenter_id: int) -> Decimal:
+    transfers = db.query(FermenterTransfer).filter_by(batch_id=batch_id).all()
+    volume = Decimal("0")
+    for transfer in transfers:
+        if transfer.to_fermenter_id == fermenter_id:
+            volume += dec(transfer.volume_l)
+        if transfer.from_fermenter_id == fermenter_id:
+            volume -= dec(transfer.volume_l)
+    return volume
+
+
+def batch_tank_volumes(db: Session, batch: Batch) -> dict[int, Decimal]:
+    transfers = db.query(FermenterTransfer).filter_by(batch_id=batch.id).all()
+    fermenter_ids = {batch.fermenter_id} if batch.fermenter_id else set()
+    for transfer in transfers:
+        if transfer.from_fermenter_id:
+            fermenter_ids.add(transfer.from_fermenter_id)
+        if transfer.to_fermenter_id:
+            fermenter_ids.add(transfer.to_fermenter_id)
+    volumes = {fermenter_id: Decimal("0") for fermenter_id in fermenter_ids}
+    for transfer in transfers:
+        if transfer.from_fermenter_id:
+            volumes[transfer.from_fermenter_id] -= dec(transfer.volume_l)
+        if transfer.to_fermenter_id:
+            volumes[transfer.to_fermenter_id] += dec(transfer.volume_l)
+    if not transfers and batch.fermenter_id and batch.status == "IN_PRODUCTION":
+        legacy_volume = dec(batch.actual_volume_l) if batch.actual_volume_l is not None else dec(batch.planned_volume_hl) * 100
+        if legacy_volume > 0:
+            volumes[batch.fermenter_id] = legacy_volume
+    return {fermenter_id: volume for fermenter_id, volume in volumes.items() if volume > 0}
+
+
+def active_fermenters(db: Session) -> list[Fermenter]:
+    return (
+        db.query(Fermenter)
+        .join(TaxWarehouse, Fermenter.tax_warehouse_id == TaxWarehouse.id)
+        .filter(TaxWarehouse.status == "ACTIVE")
+        .order_by(Fermenter.name, Fermenter.id)
+        .all()
+    )
+
+
 def capacity_warning(db: Session, fermenter: Fermenter, additional_l: Decimal) -> dict | None:
     projected = fermenter_volume(db, fermenter.id) + dec(additional_l)
     capacity = dec(fermenter.capacity_l)
@@ -200,9 +243,31 @@ def capacity_warning(db: Session, fermenter: Fermenter, additional_l: Decimal) -
     return None
 
 
+def create_fermenter(db: Session, payload: FermenterCreate) -> Fermenter:
+    warehouse = db.get(TaxWarehouse, payload.tax_warehouse_id)
+    if warehouse is None or warehouse.status != "ACTIVE":
+        raise BusinessRuleError("TAX_WAREHOUSE_INACTIVE", "Kies een actief belastingentrepot")
+    if dec(payload.capacity_l) <= 0:
+        raise BusinessRuleError("INVALID_CAPACITY", "Gistvatcapaciteit moet positief zijn")
+    if dec(payload.headspace_percent) < 0 or dec(payload.headspace_percent) > 100:
+        raise BusinessRuleError("INVALID_HEADSPACE", "Headspace moet tussen 0 en 100 procent liggen")
+    fermenter = Fermenter(**payload.model_dump())
+    db.add(fermenter)
+    db.commit()
+    db.refresh(fermenter)
+    return fermenter
+
+
 def receive_ingredient_lot(db: Session, payload: IngredientLotCreate) -> IngredientLot:
-    if dec(payload.quantity) <= 0:
+    ingredient = db.get(Ingredient, payload.ingredient_id)
+    if ingredient is None:
+        raise BusinessRuleError("INGREDIENT_NOT_FOUND", "Grondstof bestaat niet")
+    if payload.supplier_id is not None and db.get(Supplier, payload.supplier_id) is None:
+        raise BusinessRuleError("SUPPLIER_NOT_FOUND", "Leverancier bestaat niet")
+    quantity = dec(payload.quantity)
+    if quantity <= 0:
         raise BusinessRuleError("INVALID_QUANTITY", "Receipt quantity must be positive")
+    quantity = _convert_quantity(quantity, payload.unit, ingredient.unit)
     received_at = payload.received_at or utc_now()
     lot = IngredientLot(
         ingredient_id=payload.ingredient_id,
@@ -219,16 +284,16 @@ def receive_ingredient_lot(db: Session, payload: IngredientLotCreate) -> Ingredi
             invoice_line_id=payload.invoice_line_id,
             ingredient_lot_id=lot.id,
             received_at=received_at,
-            quantity=dec(payload.quantity),
-            unit=payload.unit,
+            quantity=quantity,
+            unit=ingredient.unit,
         )
     )
     db.add(
         StockMovement(
             type="RECEIPT",
             occurred_at=received_at,
-            quantity=dec(payload.quantity),
-            unit=payload.unit,
+            quantity=quantity,
+            unit=ingredient.unit,
             ingredient_lot_id=lot.id,
             reference=f"LOT:{lot.lot_code}",
         )
@@ -1275,6 +1340,8 @@ def _deactivate_previous_basislijst_versions(db: Session, version: BasislijstVer
 
 
 def create_basislijst_version(db: Session, payload: BasislijstVersionCreate) -> BasislijstVersion:
+    if db.get(Beer, payload.beer_id) is None:
+        raise BusinessRuleError("BEER_NOT_FOUND", "Bier bestaat niet")
     _lock_basislijst_beer(db, payload.beer_id)
     version = BasislijstVersion(**payload.model_dump())
     try:
@@ -1959,6 +2026,12 @@ def _produce_batch(
         warning = capacity_warning(db, fermenter, volume_l)
         if warning:
             warnings.append(warning)
+        conflict = fermenter_batch_conflict(db, fermenter.id, exclude_batch_id=batch.id)
+        if conflict is not None:
+            raise BusinessRuleError(
+                "FERMENTER_OCCUPIED",
+                f"Gistvat {fermenter.name} is al in gebruik voor batch {conflict.batch_number}",
+            )
         reference = f"BATCH:{batch.batch_number}"
         if allocations is not None:
             if not allocations:
@@ -2201,10 +2274,28 @@ def fermenter_loss_statistics(db: Session, fermenter_id: int) -> dict:
     }
 
 
+def _require_current_batch_fermenter(db: Session, batch: Batch, fermenter: Fermenter) -> None:
+    if batch.status != "IN_PRODUCTION":
+        raise BusinessRuleError("BATCH_NOT_IN_PRODUCTION", "Alleen een actieve productiebatch kan worden gebruikt")
+    if batch_tank_volume(db, batch.id, fermenter.id) <= 0:
+        raise BusinessRuleError(
+            "BATCH_FERMENTER_MISMATCH",
+            "Het geselecteerde gistvat bevat geen bier van deze batch",
+        )
+    conflict = fermenter_batch_conflict(db, fermenter.id, exclude_batch_id=batch.id)
+    if conflict is not None:
+        raise BusinessRuleError(
+            "FERMENTER_OCCUPIED",
+            f"Gistvat {fermenter.name} is al in gebruik voor batch {conflict.batch_number}",
+        )
+
+
 def create_transfer(db: Session, payload: FermenterTransferCreate) -> tuple[FermenterTransfer, dict | None]:
     batch = db.get(Batch, payload.batch_id)
     if batch is None:
         raise BusinessRuleError("BATCH_NOT_FOUND", "Batch does not exist")
+    if batch.status != "IN_PRODUCTION":
+        raise BusinessRuleError("BATCH_NOT_IN_PRODUCTION", "Alleen een actieve productiebatch kan worden gebruikt")
     volume = dec(payload.volume_l)
     if volume <= 0:
         raise BusinessRuleError("INVALID_VOLUME", "Transfer volume must be positive")
@@ -2213,7 +2304,6 @@ def create_transfer(db: Session, payload: FermenterTransferCreate) -> tuple[Ferm
     outcome = payload.tank_outcome.upper()
     if outcome not in {"REMAIN", "EMPTY"}:
         raise BusinessRuleError("INVALID_TANK_OUTCOME", "Kies of er bier achterblijft of de tank leeg wordt")
-    outcome_provided = "tank_outcome" in payload.model_fields_set
     source = db.get(Fermenter, payload.from_fermenter_id) if payload.from_fermenter_id else None
     destination = db.get(Fermenter, payload.to_fermenter_id) if payload.to_fermenter_id else None
     if payload.type == "fill" and (source is not None or destination is None):
@@ -2222,10 +2312,40 @@ def create_transfer(db: Session, payload: FermenterTransferCreate) -> tuple[Ferm
         raise BusinessRuleError("INVALID_DRAIN", "Drain requires only a source fermenter")
     if payload.type == "transfer" and (source is None or destination is None or source.id == destination.id):
         raise BusinessRuleError("INVALID_TRANSFER", "Transfer requires two different fermenters")
-    source_volume = fermenter_volume(db, source.id) if source else Decimal("0")
+    if source:
+        _require_current_batch_fermenter(db, batch, source)
+    if destination:
+        warehouse = db.get(TaxWarehouse, destination.tax_warehouse_id)
+        if warehouse is None or warehouse.status != "ACTIVE":
+            raise BusinessRuleError("TAX_WAREHOUSE_INACTIVE", "Het doelgistvat behoort niet tot een actief entrepot")
+        conflict = fermenter_batch_conflict(db, destination.id, exclude_batch_id=batch.id)
+        destination_batch_volume = batch_tank_volume(db, batch.id, destination.id)
+        if payload.type == "transfer":
+            if conflict is not None or (
+                fermenter_volume(db, destination.id) > 0 and destination_batch_volume <= 0
+            ):
+                raise BusinessRuleError(
+                    "FERMENTER_NOT_EMPTY",
+                    "Het doelgistvat mag geen bier van een andere batch bevatten",
+                )
+        elif payload.type == "fill":
+            if conflict is not None or (
+                fermenter_volume(db, destination.id) > 0 and destination_batch_volume <= 0
+            ):
+                raise BusinessRuleError("FERMENTER_NOT_EMPTY", "Het doelgistvat bevat bier van een andere batch")
+        if source and source.tax_warehouse_id != destination.tax_warehouse_id:
+            raise BusinessRuleError(
+                "FERMENTER_WAREHOUSE_MISMATCH",
+                "Transfers mogen alleen tussen gistvaten van hetzelfde belastingentrepot",
+            )
+    if payload.finished_good_lot_id is not None:
+        finished_lot = db.get(FinishedGoodLot, payload.finished_good_lot_id)
+        if finished_lot is None or finished_lot.batch_id != batch.id:
+            raise BusinessRuleError("FINISHED_LOT_MISMATCH", "Het eindproductlot hoort niet bij deze batch")
+    source_volume = batch_tank_volume(db, batch.id, source.id) if source else Decimal("0")
     if source and source_volume < volume:
         raise BusinessRuleError("INSUFFICIENT_WIP", "Source fermenter has insufficient volume")
-    if source and outcome_provided:
+    if source:
         if outcome == "EMPTY" and volume != source_volume:
             raise BusinessRuleError(
                 "TRANSFER_VOLUME_MISMATCH",
@@ -2253,7 +2373,7 @@ def create_transfer(db: Session, payload: FermenterTransferCreate) -> tuple[Ferm
         )
         db.add(transfer)
         db.flush()
-        if source and outcome_provided and outcome == "EMPTY":
+        if source and outcome == "EMPTY" and fermenter_volume(db, source.id) <= 0:
             _mark_fermenter_emptied(db, source, occurred_at)
         audit(db, "fermenter_transfers", transfer.id, "CREATE")
         db.commit()
@@ -2264,15 +2384,64 @@ def create_transfer(db: Session, payload: FermenterTransferCreate) -> tuple[Ferm
 
 
 def current_batch_fermenter(db: Session, batch: Batch) -> Fermenter | None:
-    current_id = batch.fermenter_id
-    transfers = db.query(FermenterTransfer).filter_by(batch_id=batch.id).order_by(FermenterTransfer.occurred_at, FermenterTransfer.id).all()
-    for transfer in transfers:
-        if transfer.to_fermenter_id:
-            current_id = transfer.to_fermenter_id
-        elif transfer.type == "drain" and transfer.from_fermenter_id == current_id:
-            if fermenter_volume(db, current_id) <= 0:
-                current_id = None
-    return db.get(Fermenter, current_id) if current_id else None
+    if batch.status != "IN_PRODUCTION":
+        return None
+    volumes = batch_tank_volumes(db, batch)
+    if not volumes:
+        return None
+    transfers = (
+        db.query(FermenterTransfer)
+        .filter_by(batch_id=batch.id)
+        .order_by(FermenterTransfer.occurred_at, FermenterTransfer.id)
+        .all()
+    )
+    preferred_ids = []
+    for transfer in reversed(transfers):
+        preferred_ids.extend([transfer.to_fermenter_id, transfer.from_fermenter_id])
+    preferred_ids.append(batch.fermenter_id)
+    for fermenter_id in preferred_ids:
+        if fermenter_id in volumes:
+            return db.get(Fermenter, fermenter_id)
+    return db.get(Fermenter, next(iter(volumes)))
+
+
+def current_batch_for_fermenter(db: Session, fermenter_id: int) -> Batch | None:
+    batches = (
+        db.query(Batch)
+        .filter_by(status="IN_PRODUCTION")
+        .order_by(Batch.id.desc())
+        .all()
+    )
+    for batch in batches:
+        if batch_tank_volume(db, batch.id, fermenter_id) > 0:
+            return batch
+    return None
+
+
+def fermenter_batch_conflict(db: Session, fermenter_id: int, exclude_batch_id: int | None = None) -> Batch | None:
+    batches = db.query(Batch).filter_by(status="IN_PRODUCTION").order_by(Batch.id.desc()).all()
+    for batch in batches:
+        if batch.id == exclude_batch_id:
+            continue
+        if batch_tank_volume(db, batch.id, fermenter_id) > 0:
+            return batch
+    return None
+
+
+def operational_batches(db: Session) -> list[dict]:
+    result = []
+    batches = (
+        db.query(Batch)
+        .filter_by(status="IN_PRODUCTION")
+        .order_by(Batch.batch_number, Batch.id)
+        .all()
+    )
+    for batch in batches:
+        for fermenter_id, volume in batch_tank_volumes(db, batch).items():
+            fermenter = db.get(Fermenter, fermenter_id)
+            if fermenter is not None:
+                result.append({"batch": batch, "fermenter": fermenter, "volume": volume})
+    return sorted(result, key=lambda item: (item["batch"].batch_number, item["fermenter"].name, item["fermenter"].id))
 
 
 BOTTLING_PACKAGING_OPTIONS = (
@@ -2304,11 +2473,26 @@ BOTTLING_PACKAGING_OPTIONS = (
 
 _BOTTLING_INGREDIENT_WORDS = {
     "bottle": ("fles", "bottle"),
-    "cap": ("kroonkurk", "kroonkurk", "cap"),
+    "cap": ("kroonkurk", "kurk", "cap", "crown cap"),
     "sugar": ("suiker", "sugar"),
     "yeast": ("bottelgist", "bottling yeast", "bottle yeast"),
     "aroma": ("aroma", "aromas", "aroma's"),
 }
+
+
+def _bottling_ingredient_matches(ingredient: Ingredient, component: str) -> bool:
+    text = normalize_alias(f"{ingredient.name} {ingredient.category}")
+    return any(normalize_alias(word) in text for word in _BOTTLING_INGREDIENT_WORDS[component])
+
+
+def bottling_lot_options(db: Session, component: str) -> list[dict]:
+    options = []
+    for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all():
+        ingredient = db.get(Ingredient, lot.ingredient_id)
+        balance = lot_balance(db, lot.id)
+        if ingredient is not None and balance > 0 and _bottling_ingredient_matches(ingredient, component):
+            options.append({"lot": lot, "ingredient": ingredient, "balance": balance})
+    return options
 
 
 def bottling_defaults(volume_l: Decimal) -> dict:
@@ -2361,14 +2545,25 @@ def _resolve_bottling_packaging(db: Session, payload: FinishedGoodLotCreate) -> 
     return packaging, None
 
 
-def _default_storage_location(db: Session, batch: Batch, payload: FinishedGoodLotCreate) -> StorageLocation | None:
+def _default_storage_location(
+    db: Session,
+    batch: Batch,
+    payload: FinishedGoodLotCreate,
+    fermenter: Fermenter | None = None,
+) -> StorageLocation | None:
+    if fermenter is None:
+        fermenter = current_batch_fermenter(db, batch)
+    warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id) if fermenter else None
     if payload.storage_location_id:
         location = db.get(StorageLocation, payload.storage_location_id)
         if location is None:
             raise BusinessRuleError("STORAGE_LOCATION_NOT_FOUND", "Opslaglocatie bestaat niet")
+        if warehouse is not None and location.tax_warehouse_id != warehouse.id:
+            raise BusinessRuleError(
+                "STORAGE_LOCATION_MISMATCH",
+                "De opslaglocatie hoort bij een ander belastingentrepot",
+            )
         return location
-    fermenter = db.get(Fermenter, batch.fermenter_id) if batch.fermenter_id else None
-    warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id) if fermenter else None
     if warehouse is None:
         return None
     location = (
@@ -2384,11 +2579,9 @@ def _default_storage_location(db: Session, batch: Batch, payload: FinishedGoodLo
 
 
 def _find_bottling_ingredient(db: Session, component: str) -> Ingredient:
-    words = _BOTTLING_INGREDIENT_WORDS[component]
     matches = []
     for ingredient in db.query(Ingredient).order_by(Ingredient.id).all():
-        text = normalize_alias(f"{ingredient.name} {ingredient.category}")
-        if any(normalize_alias(word) in text for word in words):
+        if _bottling_ingredient_matches(ingredient, component):
             matches.append(ingredient)
     if not matches:
         raise BusinessRuleError(
@@ -2423,6 +2616,14 @@ def _consume_bottling_component(
         if lot is None or lot.status != "ACTIVE":
             raise BusinessRuleError("INGREDIENT_LOT_NOT_FOUND", "Selecteer een actief bottellot")
         ingredient = db.get(Ingredient, lot.ingredient_id)
+        if ingredient is None:
+            raise BusinessRuleError("INGREDIENT_NOT_FOUND", "Grondstof voor dit lot bestaat niet")
+        if not _bottling_ingredient_matches(ingredient, component):
+            raise BusinessRuleError(
+                "BOTTLING_LOT_MISMATCH",
+                f"Het geselecteerde lot behoort niet tot {component}",
+                {"ingredient_lot_id": lot.id, "component": component},
+            )
         _record_allocation(db, batch, lot, quantity, unit, addition_type, reference)
         return
     ingredient = _find_bottling_ingredient(db, component)
@@ -2454,15 +2655,45 @@ def create_finished_good_lot(db: Session, payload: FinishedGoodLotCreate) -> Fin
         outcome = payload.tank_outcome.upper()
         if outcome not in {"REMAIN", "EMPTY"}:
             raise BusinessRuleError("INVALID_TANK_OUTCOME", "Kies of er bier achterblijft of de tank leeg wordt")
-        outcome_provided = "tank_outcome" in payload.model_fields_set or payload.manage_stock
-        storage_location = _default_storage_location(db, batch, payload)
-        fermenter = current_batch_fermenter(db, batch)
+        if batch.status != "IN_PRODUCTION":
+            raise BusinessRuleError("NO_ACTIVE_FERMENTER", "Batch has no active fermenter")
+        if payload.fermenter_id is not None:
+            fermenter = db.get(Fermenter, payload.fermenter_id)
+            if fermenter is None or batch_tank_volume(db, batch.id, fermenter.id) <= 0:
+                raise BusinessRuleError(
+                    "BATCH_FERMENTER_MISMATCH",
+                    "Het geselecteerde gistvat bevat geen bier van deze batch",
+                )
+        else:
+            if len(batch_tank_volumes(db, batch)) > 1:
+                raise BusinessRuleError(
+                    "FERMENTER_REQUIRED",
+                    "Kies het gistvat omdat deze batch in meerdere tanks staat",
+                )
+            fermenter = current_batch_fermenter(db, batch)
+            if fermenter is None:
+                raise BusinessRuleError("NO_ACTIVE_FERMENTER", "Batch has no active fermenter")
+        storage_location = _default_storage_location(db, batch, payload, fermenter)
+        current_volume = batch_tank_volume(db, batch.id, fermenter.id)
         if payload.bulk:
             if payload.volume_l is None or dec(payload.volume_l) <= 0:
                 raise BusinessRuleError("INVALID_VOLUME", "Bulkvolume moet positief zijn")
             quantity = 1
             unit_volume_l = dec(payload.volume_l)
-            drain_volume = Decimal("0")
+            drain_volume = unit_volume_l
+            if current_volume < drain_volume:
+                raise BusinessRuleError("INSUFFICIENT_WIP", "Insufficient WIP for bulk drain")
+            if outcome == "EMPTY" and drain_volume != current_volume:
+                raise BusinessRuleError(
+                    "BOTTLING_TANK_NOT_EMPTY",
+                    "Bij een lege tank moet het bulkvolume gelijk zijn aan de tankinhoud",
+                    {"remaining_l": str(current_volume)},
+                )
+            if outcome == "REMAIN" and drain_volume >= current_volume:
+                raise BusinessRuleError(
+                    "BOTTLING_REMAINDER_REQUIRED",
+                    "Bij bier dat achterblijft moet er na de bulkuitslag nog bier in de tank overblijven",
+                )
         else:
             if payload.quantity is None:
                 if payload.volume_l is None:
@@ -2478,23 +2709,19 @@ def create_finished_good_lot(db: Session, payload: FinishedGoodLotCreate) -> Fin
                     "BOTTLING_VOLUME_MISMATCH",
                     "Het volume komt niet overeen met het aantal verpakkingen",
                 )
-            if fermenter is None:
-                raise BusinessRuleError("NO_ACTIVE_FERMENTER", "Batch has no active fermenter")
-            current_volume = fermenter_volume(db, fermenter.id)
             if current_volume < drain_volume:
                 raise BusinessRuleError("INSUFFICIENT_WIP", "Insufficient WIP for finished goods drain")
-            if outcome_provided:
-                if outcome == "EMPTY" and drain_volume != current_volume:
-                    raise BusinessRuleError(
-                        "BOTTLING_TANK_NOT_EMPTY",
-                        "Bij een lege tank moet het gebottelde volume gelijk zijn aan de tankinhoud",
-                        {"remaining_l": str(current_volume)},
-                    )
-                if outcome == "REMAIN" and drain_volume >= current_volume:
-                    raise BusinessRuleError(
-                        "BOTTLING_REMAINDER_REQUIRED",
-                        "Bij bier dat achterblijft moet er na het bottelen nog bier in de tank overblijven",
-                    )
+            if outcome == "EMPTY" and drain_volume != current_volume:
+                raise BusinessRuleError(
+                    "BOTTLING_TANK_NOT_EMPTY",
+                    "Bij een lege tank moet het gebottelde volume gelijk zijn aan de tankinhoud",
+                    {"remaining_l": str(current_volume)},
+                )
+            if outcome == "REMAIN" and drain_volume >= current_volume:
+                raise BusinessRuleError(
+                    "BOTTLING_REMAINDER_REQUIRED",
+                    "Bij bier dat achterblijft moet er na het bottelen nog bier in de tank overblijven",
+                )
         unit_volume_l = dec(payload.volume_l) if payload.bulk else dec(packaging.unit_volume_l)
         lot_code = payload.lot_code or f"FG-{batch.batch_number}-{uuid4().hex[:8]}"
         lot = FinishedGoodLot(
@@ -2506,30 +2733,29 @@ def create_finished_good_lot(db: Session, payload: FinishedGoodLotCreate) -> Fin
             unit_volume_l=unit_volume_l,
             recognition_reference=payload.recognition_reference,
             status="AVAILABLE",
-            tank_outcome=outcome if not payload.bulk else "REMAIN",
+            tank_outcome=outcome,
             hergisting=payload.hergisting,
             bulk=payload.bulk,
         )
         db.add(lot)
         db.flush()
         reference = f"FINISHED:{lot.lot_code}"
-        if not payload.bulk:
-            db.add(
-                FermenterTransfer(
-                    batch_id=batch.id,
-                    from_fermenter_id=fermenter.id,
-                    type="drain",
-                    volume_l=drain_volume,
-                    occurred_at=utc_now(),
-                    finished_good_lot_id=lot.id,
-                    tank_outcome=outcome,
-                    reference=reference,
-                )
+        db.add(
+            FermenterTransfer(
+                batch_id=batch.id,
+                from_fermenter_id=fermenter.id,
+                type="drain",
+                volume_l=drain_volume,
+                occurred_at=utc_now(),
+                finished_good_lot_id=lot.id,
+                tank_outcome=outcome,
+                reference=reference,
             )
+        )
         db.add(
             StockMovement(
                 type="PRODUCTION",
-                quantity=drain_volume if not payload.bulk else unit_volume_l,
+                quantity=drain_volume,
                 unit="l",
                 finished_good_lot_id=lot.id,
                 batch_id=batch.id,
@@ -2585,7 +2811,7 @@ def create_finished_good_lot(db: Session, payload: FinishedGoodLotCreate) -> Fin
                     "AROMA",
                     reference,
                 )
-        if not payload.bulk and outcome_provided and outcome == "EMPTY":
+        if outcome == "EMPTY" and fermenter_volume(db, fermenter.id) <= 0:
             _mark_fermenter_emptied(db, fermenter, utc_now())
         audit(db, "finished_good_lots", lot.id, "CREATE", new_values={"lot_code": lot.lot_code})
         db.commit()
@@ -2842,19 +3068,58 @@ def create_excise_declaration(db: Session, release: ReleaseForConsumption) -> Ex
     return declaration
 
 
+def _release_storage_location(db: Session, lot: FinishedGoodLot) -> StorageLocation:
+    location = db.get(StorageLocation, lot.storage_location_id) if lot.storage_location_id else None
+    if location is not None:
+        if location.type != "ENTREPOT":
+            raise BusinessRuleError(
+                "ENTREPOT_LOCATION_REQUIRED",
+                "Uitslag is alleen mogelijk vanuit een entrepotlocatie",
+            )
+        return location
+    batch = db.get(Batch, lot.batch_id)
+    fermenter = db.get(Fermenter, batch.fermenter_id) if batch and batch.fermenter_id else None
+    warehouse = db.get(TaxWarehouse, fermenter.tax_warehouse_id) if fermenter else None
+    if warehouse is None:
+        raise BusinessRuleError(
+            "ENTREPOT_LOCATION_REQUIRED",
+            "Er kan geen entrepotlocatie voor dit historische lot worden bepaald",
+        )
+    location = (
+        db.query(StorageLocation)
+        .filter_by(tax_warehouse_id=warehouse.id, name="Entrepot", type="ENTREPOT")
+        .first()
+    )
+    if location is None:
+        location = StorageLocation(tax_warehouse_id=warehouse.id, name="Entrepot", type="ENTREPOT")
+        db.add(location)
+        db.flush()
+    lot.storage_location_id = location.id
+    db.flush()
+    return location
+
+
 def create_release(db: Session, payload: ReleaseCreate) -> tuple[ReleaseForConsumption, ExciseDeclaration]:
     lot = db.get(FinishedGoodLot, payload.finished_good_lot_id)
     if lot is None:
         raise BusinessRuleError("FINISHED_LOT_NOT_FOUND", "Finished good lot does not exist")
+    if dec(lot.unit_volume_l) <= 0:
+        raise BusinessRuleError("INVALID_FINISHED_LOT", "Het eindproductlot heeft geen geldig verpakkingsvolume")
     is_bulk = payload.bulk or lot.bulk
     if payload.bulk and not lot.bulk:
         raise BusinessRuleError("BULK_LOT_REQUIRED", "Bulkuitslag vereist een bulk-eindproductlot")
+    if not payload.bulk and lot.bulk and "bulk" in payload.model_fields_set:
+        raise BusinessRuleError("BULK_LOT_REQUIRED", "Voor een bulklot moet bulkuitslag worden gekozen")
     if is_bulk:
+        if payload.quantity is not None:
+            raise BusinessRuleError("INVALID_QUANTITY_TYPE", "Bulkuitslag gebruikt liters, geen stuks")
         if payload.quantity_l is None or dec(payload.quantity_l) <= 0:
             raise BusinessRuleError("INVALID_QUANTITY", "Bulkuitslag vereist een positief volume in liters")
         release_liters = dec(payload.quantity_l)
         release_quantity = 1
     else:
+        if payload.quantity_l is not None:
+            raise BusinessRuleError("INVALID_QUANTITY_TYPE", "Verpakte uitslag gebruikt stuks, geen liters")
         if payload.quantity is None or payload.quantity <= 0:
             raise BusinessRuleError("INVALID_QUANTITY", "Release quantity must be positive")
         release_liters = dec(payload.quantity) * dec(lot.unit_volume_l)
@@ -2870,9 +3135,10 @@ def create_release(db: Session, payload: ReleaseCreate) -> tuple[ReleaseForConsu
     if plato is None:
         raise BusinessRuleError("PLATO_MISSING", "Final Plato measurement is required")
     try:
+        location = _release_storage_location(db, lot)
         release = ReleaseForConsumption(
             finished_good_lot_id=lot.id,
-            storage_location_id=lot.storage_location_id,
+            storage_location_id=location.id,
             release_date=payload.release_date,
             quantity=release_quantity,
             quantity_l=release_liters if is_bulk else None,
@@ -2912,11 +3178,17 @@ def calculate_wip_loss(
     measured_volume_l: Decimal,
     batch_id: int | None = None,
 ) -> Decimal:
-    transfers = (
-        db.query(FermenterTransfer)
-        .filter(or_(FermenterTransfer.from_fermenter_id == fermenter_id, FermenterTransfer.to_fermenter_id == fermenter_id))
-        .all()
+    transfer_query = db.query(FermenterTransfer).filter(
+        or_(
+            FermenterTransfer.from_fermenter_id == fermenter_id,
+            FermenterTransfer.to_fermenter_id == fermenter_id,
+        )
     )
+    loss_query = db.query(LossEvent).filter_by(fermenter_id=fermenter_id)
+    if batch_id is not None:
+        transfer_query = transfer_query.filter(FermenterTransfer.batch_id == batch_id)
+        loss_query = loss_query.filter(LossEvent.batch_id == batch_id)
+    transfers = transfer_query.all()
     input_l = sum((dec(item.volume_l) for item in transfers if item.to_fermenter_id == fermenter_id), Decimal("0"))
     output_l = sum(
         (
@@ -2926,34 +3198,34 @@ def calculate_wip_loss(
         ),
         Decimal("0"),
     )
-    recorded_loss_l = sum(
-        (dec(loss.quantity) for loss in db.query(LossEvent).filter_by(fermenter_id=fermenter_id).all()),
-        Decimal("0"),
-    )
+    recorded_loss_l = sum((dec(loss.quantity) for loss in loss_query.all()), Decimal("0"))
     calculated = input_l - output_l - dec(measured_volume_l) - recorded_loss_l
     return max(calculated, Decimal("0"))
 
 
 def create_wip_loss(db: Session, payload: WipLossCreate) -> LossEvent:
     fermenter = db.get(Fermenter, payload.fermenter_id)
-    batch = db.get(Batch, payload.batch_id) if payload.batch_id else None
-    if fermenter is None or (payload.batch_id and batch is None):
+    if fermenter is None:
         raise BusinessRuleError("INVALID_WIP_LOSS", "Batch or fermenter does not exist")
-    if batch is None:
-        transfer = (
-            db.query(FermenterTransfer)
-            .filter(or_(FermenterTransfer.from_fermenter_id == fermenter.id, FermenterTransfer.to_fermenter_id == fermenter.id))
-            .order_by(FermenterTransfer.id.desc())
-            .first()
+    if payload.batch_id:
+        batch = db.get(Batch, payload.batch_id)
+        if batch is None:
+            raise BusinessRuleError("INVALID_WIP_LOSS", "Batch or fermenter does not exist")
+        _require_current_batch_fermenter(db, batch, fermenter)
+    else:
+        batch = current_batch_for_fermenter(db, fermenter.id)
+        if batch is None:
+            raise BusinessRuleError("INVALID_WIP_LOSS", "Batch or fermenter does not exist")
+    if payload.quantity_l is not None and payload.measured_volume_l is not None:
+        raise BusinessRuleError(
+            "LOSS_QUANTITY_CONFLICT",
+            "Geef óf een verlies óf een gemeten restvolume op, niet beide",
         )
-        batch = db.get(Batch, transfer.batch_id) if transfer else None
-    if batch is None:
-        raise BusinessRuleError("INVALID_WIP_LOSS", "Batch or fermenter does not exist")
-    current_volume = fermenter_volume(db, fermenter.id)
+    current_volume = batch_tank_volume(db, batch.id, fermenter.id)
     if payload.quantity_l is None:
         if payload.measured_volume_l is None:
             raise BusinessRuleError("LOSS_QUANTITY_REQUIRED", "Geef een verlies of een gemeten restvolume op")
-        quantity = calculate_wip_loss(db, fermenter.id, payload.measured_volume_l)
+        quantity = calculate_wip_loss(db, fermenter.id, payload.measured_volume_l, batch.id)
     else:
         quantity = dec(payload.quantity_l)
     if quantity <= 0:
@@ -2998,7 +3270,7 @@ def create_wip_loss(db: Session, payload: WipLossCreate) -> LossEvent:
         )
         db.add(loss)
         db.flush()
-        if outcome == "EMPTY":
+        if outcome == "EMPTY" and fermenter_volume(db, fermenter.id) <= 0:
             _mark_fermenter_emptied(db, fermenter, occurred_at)
         audit(db, "loss_events", loss.id, "CREATE")
         db.commit()
@@ -3013,6 +3285,7 @@ def create_shipment(db: Session, payload: ShipmentCreate) -> Shipment:
         raise BusinessRuleError("SHIPMENT_LINES_REQUIRED", "Shipment requires at least one line")
     if db.get(Customer, payload.customer_id) is None:
         raise BusinessRuleError("CUSTOMER_NOT_FOUND", "Customer does not exist")
+    requested_liters: dict[int, Decimal] = {}
     try:
         shipment = Shipment(
             customer_id=payload.customer_id,
@@ -3024,6 +3297,23 @@ def create_shipment(db: Session, payload: ShipmentCreate) -> Shipment:
         for line in payload.lines:
             if line.quantity <= 0:
                 raise BusinessRuleError("INVALID_QUANTITY", "Shipment line quantity must be positive")
+            lot = db.get(FinishedGoodLot, line.finished_good_lot_id)
+            if lot is None:
+                raise BusinessRuleError("FINISHED_LOT_NOT_FOUND", "Finished good lot does not exist")
+            unit = line.unit.strip().casefold()
+            if lot.bulk:
+                if unit not in {"l", "liter", "liters"}:
+                    raise BusinessRuleError("INVALID_SHIPMENT_UNIT", "Bulklevering wordt in liters geregistreerd")
+                required_liters = dec(line.quantity)
+            else:
+                if unit not in {"pc", "pcs", "st", "stuk", "stuks", "unit", "units"}:
+                    raise BusinessRuleError("INVALID_SHIPMENT_UNIT", "Verpakte levering wordt in stuks geregistreerd")
+                if dec(lot.unit_volume_l) <= 0:
+                    raise BusinessRuleError("INVALID_FINISHED_LOT", "Het eindproductlot heeft geen geldig verpakkingsvolume")
+                required_liters = dec(line.quantity) * dec(lot.unit_volume_l)
+            requested_liters[lot.id] = requested_liters.get(lot.id, Decimal("0")) + required_liters
+            if finished_lot_balance(db, lot.id) < requested_liters[lot.id]:
+                raise BusinessRuleError("INSUFFICIENT_FINISHED_STOCK", "Insufficient finished goods stock for shipment")
             db.add(
                 ShipmentLine(
                     shipment_id=shipment.id,

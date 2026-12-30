@@ -65,21 +65,20 @@
 <section>
   <h2>Transfer of leegmaken</h2>
   <p class="muted">Kies bij een transfer of er bier achterblijft of de bron tank leeg wordt. Bij leegmaken moet het volume gelijk zijn aan de resterende tankinhoud.</p>
-  <form method="post" action="/ui/transfers">
+  <form method="post" action="/ui/transfers" data-transfer-form>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Batch
       <select name="batch_id" required>
-        {% for batch in batches %}<option value="{{ batch.id }}" {% if request.query_params.get('batch_id') == batch.id|string %}selected{% endif %}>{{ batch.batch_number }}</option>{% endfor %}
+        {% for item in operational_batches %}<option value="{{ item.batch.id }}:{{ item.fermenter.id }}" data-warehouse-id="{{ item.fermenter.tax_warehouse_id }}" {% if request.query_params.get('batch_id') == item.batch.id|string and request.query_params.get('fermenter_id') == item.fermenter.id|string %}selected{% endif %}>{{ item.batch.batch_number }} — {{ item.fermenter.name }} ({{ item.volume }} l)</option>{% endfor %}
       </select>
     </label>
     <label>Type
       <select name="type" required><option value="transfer">Transfer tussen tanks</option><option value="drain">Leegmaken / afvoeren</option><option value="fill">Vullen</option></select>
     </label>
-    <label>Van gistvat
-      <select name="from_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}" {% if request.query_params.get('fermenter_id') == fermenter.id|string %}selected{% endif %}>{{ fermenter.name }}</option>{% endfor %}</select>
-    </label>
+    <p class="muted">Het bron-gistvat volgt uit de gekozen batch/tank.</p>
+    <input type="hidden" name="from_fermenter_id" value="">
     <label>Naar gistvat
-      <select name="to_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}">{{ fermenter.name }}</option>{% endfor %}</select>
+      <select name="to_fermenter_id"><option value="">—</option>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}" data-warehouse-id="{{ fermenter.tax_warehouse_id }}">{{ fermenter.name }}</option>{% endfor %}</select>
     </label>
     <label>Volume (l) <input name="volume_l" type="number" min="0.001" step="0.001" required></label>
     <label>Tank na afloop
@@ -94,11 +93,10 @@
   <form method="post" action="/ui/wip-loss">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Batch
-      <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}" {% if request.query_params.get('batch_id') == batch.id|string %}selected{% endif %}>{{ batch.batch_number }}</option>{% endfor %}</select>
+      <select name="batch_id" required>{% for item in operational_batches %}<option value="{{ item.batch.id }}:{{ item.fermenter.id }}" data-warehouse-id="{{ item.fermenter.tax_warehouse_id }}" {% if request.query_params.get('batch_id') == item.batch.id|string and request.query_params.get('fermenter_id') == item.fermenter.id|string %}selected{% endif %}>{{ item.batch.batch_number }} — {{ item.fermenter.name }} ({{ item.volume }} l)</option>{% endfor %}</select>
     </label>
-    <label>Gistvat
-      <select name="fermenter_id" required>{% for fermenter in fermenters %}<option value="{{ fermenter.id }}" {% if request.query_params.get('fermenter_id') == fermenter.id|string %}selected{% endif %}>{{ fermenter.name }}</option>{% endfor %}</select>
-    </label>
+    <p class="muted">Het gistvat volgt uit de gekozen batch/tank.</p>
+    <input type="hidden" name="fermenter_id" value="">
     <label>Verlies (l) <input name="quantity_l" type="number" min="0.001" step="0.001"></label>
     <label>Of gemeten restvolume (l) <input name="measured_volume_l" type="number" min="0" step="0.001"></label>
     <label>Reden <input name="reason" required></label>

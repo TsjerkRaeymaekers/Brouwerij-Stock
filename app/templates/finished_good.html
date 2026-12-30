@@ -18,7 +18,7 @@
   <p class="muted">Verpakkingen staan niet in het recept en worden pas hier gekozen. Bij hergisting worden suiker en bottelgist afgeschreven, ook bij een vat.</p>
   <label>Batch
     <select name="batch_id" required>
-      {% for batch in batches %}<option value="{{ batch.id }}" {% if selected_batch_id == batch.id %}selected{% endif %}>{{ batch.batch_number }} — {{ batch.beer.name if batch.beer else '' }}</option>{% endfor %}
+      {% for item in operational_batches %}<option value="{{ item.batch.id }}:{{ item.fermenter.id }}" data-warehouse-id="{{ item.fermenter.tax_warehouse_id }}" {% if selected_batch_id == item.batch.id and selected_fermenter_id == item.fermenter.id %}selected{% endif %}>{{ item.batch.batch_number }} — {{ item.fermenter.name }} ({{ item.volume }} l)</option>{% endfor %}
     </select>
   </label>
   <label>Verpakking
@@ -36,7 +36,7 @@
     <select name="tank_outcome" required><option value="REMAIN">Er blijft bier achter</option><option value="EMPTY">Tank wordt leeg gemaakt</option></select>
   </label>
   <label>Opslaglocatie
-    <select name="storage_location_id"><option value="">Automatisch Entrepot</option>{% for location in storage_locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select>
+    <select name="storage_location_id"><option value="">Automatisch Entrepot</option>{% for location in storage_locations %}<option value="{{ location.id }}" data-warehouse-id="{{ location.tax_warehouse_id }}">{{ location.name }}</option>{% endfor %}</select>
   </label>
   <label class="checkbox-label"><input name="hergisting" type="checkbox" value="true" data-hergisting> Hergisting ja</label>
   <div data-hergisting-fields hidden>
@@ -50,20 +50,20 @@
     <summary>Specifieke lots voor verpakking en hergisting selecteren</summary>
     <div class="form-grid">
       <label>Fles (optioneel)
-        <select name="bottle_lot_id" data-bottle-fields><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+        <select name="bottle_lot_id" data-bottle-fields><option value="">Automatisch FIFO</option>{% for row in bottling_lot_options.bottle %}<option value="{{ row.lot.id }}">{{ row.ingredient.name }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
       </label>
       <label>Kroonkurk (optioneel)
-        <select name="cap_lot_id" data-bottle-fields><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+        <select name="cap_lot_id" data-bottle-fields><option value="">Automatisch FIFO</option>{% for row in bottling_lot_options.cap %}<option value="{{ row.lot.id }}">{{ row.ingredient.name }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
       </label>
       <label>Suikerlot (optioneel)
-        <select name="sugar_lot_id"><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+        <select name="sugar_lot_id"><option value="">Automatisch FIFO</option>{% for row in bottling_lot_options.sugar %}<option value="{{ row.lot.id }}">{{ row.ingredient.name }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
       </label>
       <label>Gistlot (optioneel)
-        <select name="yeast_lot_id"><option value="">Automatisch FIFO</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+        <select name="yeast_lot_id"><option value="">Automatisch FIFO</option>{% for row in bottling_lot_options.yeast %}<option value="{{ row.lot.id }}">{{ row.ingredient.name }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
       </label>
       <label>Aroma (g, optioneel) <input name="aroma_quantity_g" type="number" min="0" step="any"></label>
       <label>Aromalot (optioneel)
-        <select name="aroma_lot_id"><option value="">Automatisch of kies een lot</option>{% for row in ingredient_lots %}<option value="{{ row.lot.id }}">{{ row.ingredient.name if row.ingredient else row.lot.ingredient_id }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
+        <select name="aroma_lot_id"><option value="">Automatisch of kies een lot</option>{% for row in bottling_lot_options.aroma %}<option value="{{ row.lot.id }}">{{ row.ingredient.name }} — {{ row.lot.lot_code }} ({{ row.balance }})</option>{% endfor %}</select>
       </label>
     </div>
   </details>
@@ -76,11 +76,14 @@
   <input type="hidden" name="bulk" value="true">
   <input type="hidden" name="manage_stock" value="false">
   <h2>Bulkbier naar de entrepot registreren</h2>
-  <label>Batch / bron <select name="batch_id" required>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.batch_number }}</option>{% endfor %}</select></label>
+  <label>Batch / bron <select name="batch_id" required>{% for item in operational_batches %}<option value="{{ item.batch.id }}:{{ item.fermenter.id }}" data-warehouse-id="{{ item.fermenter.tax_warehouse_id }}">{{ item.batch.batch_number }} — {{ item.fermenter.name }} ({{ item.volume }} l)</option>{% endfor %}</select></label>
   <label>Volume (l) <input name="volume_l" type="number" min="0.001" step="0.001" required></label>
+  <label>Tank na bulkuitslag
+    <select name="tank_outcome" required><option value="REMAIN">Er blijft bier achter</option><option value="EMPTY">Tank wordt leeg gemaakt</option></select>
+  </label>
   <label>Lotnummer <input name="lot_code" required></label>
   <label>Entrepotlocatie
-    <select name="storage_location_id"><option value="">Automatisch Entrepot</option>{% for location in storage_locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select>
+    <select name="storage_location_id"><option value="">Automatisch Entrepot</option>{% for location in storage_locations %}<option value="{{ location.id }}" data-warehouse-id="{{ location.tax_warehouse_id }}">{{ location.name }}</option>{% endfor %}</select>
   </label>
   <button type="submit">Bulk registreren in de entrepot</button>
 </form>
@@ -92,7 +95,7 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="bulk" value="false">
     <label>Eindproductlot
-      <select name="finished_good_lot_id" required>{% for lot in finished_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }} — {{ lot.quantity }} stuks</option>{% endfor %}</select>
+      <select name="finished_good_lot_id" required>{% for lot in packaged_release_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }} — {{ lot.unit_volume_l }} l per verpakking</option>{% endfor %}</select>
     </label>
     <label>Datum <input name="release_date" type="date" required></label>
     <label>Aantal <input name="quantity" type="number" min="1" step="1" required></label>
@@ -106,7 +109,7 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="bulk" value="true">
     <label>Bulk-eindproductlot
-      <select name="finished_good_lot_id" required>{% for lot in finished_lots %}{% if lot.bulk %}<option value="{{ lot.id }}">{{ lot.lot_code }} — {{ lot.unit_volume_l }} l</option>{% endif %}{% endfor %}</select>
+      <select name="finished_good_lot_id" required>{% for lot in bulk_release_lots %}<option value="{{ lot.id }}">{{ lot.lot_code }} — bulk</option>{% endfor %}</select>
     </label>
     <label>Datum <input name="release_date" type="date" required></label>
     <label>Volume (l) <input name="quantity_l" type="number" min="0.001" step="0.001" required></label>

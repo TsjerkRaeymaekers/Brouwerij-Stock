@@ -2,15 +2,19 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from xml.etree import ElementTree
 
+import pytest
+
 from app import services
 from app.models import (
     BasislijstLine,
     Batch,
     BatchIngredientAllocation,
+    Customer,
     Fermenter,
     FinishedGoodLot,
     Ingredient,
     IngredientLot,
+    LossEvent,
     ReleaseForConsumption,
     StockMovement,
     StorageLocation,
@@ -24,6 +28,8 @@ from app.schemas import (
     FinishedGoodLotCreate,
     IngredientLotCreate,
     ReleaseCreate,
+    ShipmentCreate,
+    ShipmentLineCreate,
     WipLossCreate,
 )
 from tests.test_app import seed_master_data
@@ -42,7 +48,7 @@ def receive_lot(db, ingredient_id, lot_code, quantity, received_at, unit="kg"):
     )
 
 
-def make_batch(db, master, batch_number="WORK-001"):
+def make_batch(db, master, batch_number="WORK-001", planned_hl="1"):
     receive_lot(db, master["ingredient"].id, f"{batch_number}-MOUT", "100", datetime(2026, 1, 1, tzinfo=timezone.utc))
     return services.create_batch(
         db,
@@ -50,7 +56,7 @@ def make_batch(db, master, batch_number="WORK-001"):
             batch_number=batch_number,
             beer_id=master["beer_type"].id,
             fermenter_id=master["fermenter"].id,
-            planned_volume_hl=Decimal("1"),
+            planned_volume_hl=Decimal(planned_hl),
             production_date=date(2026, 1, 10),
         ),
     )[0]
@@ -156,6 +162,13 @@ def test_post_fermentation_recipe_line_is_deferred(db, client):
     )[0]
     assert db.query(BatchIngredientAllocation).filter_by(batch_id=batch.id).count() == 1
     assert services.lot_balance(db, sugar_lot.id) == Decimal("1000")
+    start_fermenter = Fermenter(
+        tax_warehouse_id=master["warehouse"].id,
+        name="FV-POST-FERMENTATION",
+        capacity_l=3000,
+    )
+    db.add(start_fermenter)
+    db.commit()
     planned, _ = services.plan_batch(
         db,
         BatchCreate(
@@ -173,7 +186,7 @@ def test_post_fermentation_recipe_line_is_deferred(db, client):
         f"/api/v1/batches/{planned.id}/start",
         json={
             "actual_volume_l": 100,
-            "fermenter_id": master["fermenter"].id,
+            "fermenter_id": start_fermenter.id,
             "allocations": [
                 {
                     "ingredient_lot_id": sugar_lot.id,
@@ -217,6 +230,123 @@ def test_empty_transfer_updates_tank_and_maintenance(db):
     assert master["fermenter"].cip_required is False
     assert master["fermenter"].cip_completed_at is not None
     assert master["fermenter"].disinfected_at is not None
+
+
+def test_partial_transfer_supports_bottling_from_each_batch_tank(db, client):
+    master = seed_master_data(db)
+    batch = make_batch(db, master, "SPLIT-TANK")
+    destination = Fermenter(
+        tax_warehouse_id=master["warehouse"].id,
+        name="FV-SPLIT",
+        capacity_l=3000,
+    )
+    db.add(destination)
+    db.commit()
+    services.create_transfer(
+        db,
+        FermenterTransferCreate(
+            batch_id=batch.id,
+            type="transfer",
+            from_fermenter_id=master["fermenter"].id,
+            to_fermenter_id=destination.id,
+            volume_l=Decimal("40"),
+            tank_outcome="REMAIN",
+        ),
+    )
+    assert services.batch_tank_volume(db, batch.id, master["fermenter"].id) == Decimal("60")
+    assert services.batch_tank_volume(db, batch.id, destination.id) == Decimal("40")
+    assert services.current_batch_for_fermenter(db, master["fermenter"].id).id == batch.id
+    assert services.current_batch_for_fermenter(db, destination.id).id == batch.id
+    with pytest.raises(services.BusinessRuleError) as error:
+        services.create_finished_good_lot(
+            db,
+            FinishedGoodLotCreate(
+                batch_id=batch.id,
+                packaging_code="VAT_20L",
+                lot_code="SPLIT-AMBIGUOUS",
+                quantity=1,
+            ),
+        )
+    assert error.value.code == "FERMENTER_REQUIRED"
+    page = client.get(
+        "/finished-goods?section=lots",
+        params={"batch_id": batch.id, "fermenter_id": destination.id},
+    )
+    token = client.cookies.get("brewfather_csrf")
+    response = client.post(
+        "/ui/finished-goods",
+        data={
+            "_csrf": token,
+            "batch_id": f"{batch.id}:{destination.id}",
+            "packaging_code": "VAT_20L",
+            "lot_code": "SPLIT-VAT-001",
+            "quantity": "1",
+            "tank_outcome": "REMAIN",
+            "manage_stock": "false",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    db.expire_all()
+    lot = db.query(FinishedGoodLot).filter_by(lot_code="SPLIT-VAT-001").one()
+    assert services.finished_lot_balance(db, lot.id) == Decimal("20")
+    assert services.batch_tank_volume(db, batch.id, destination.id) == Decimal("20")
+    assert services.batch_tank_volume(db, batch.id, master["fermenter"].id) == Decimal("60")
+    page = client.get(
+        "/finished-goods?section=lots",
+        params={"batch_id": batch.id, "fermenter_id": destination.id},
+    )
+    assert page.status_code == 200
+    selected_option = page.text.split(f'value="{batch.id}:{destination.id}"', 1)[1].split(">", 1)[0]
+    assert "selected" in selected_option
+    assert f'value="{batch.id}:{master["fermenter"].id}"' in page.text
+
+
+def test_combined_batch_tank_transfer_and_loss_ui(db, client):
+    master = seed_master_data(db)
+    batch = make_batch(db, master, "COMBINED-WIP")
+    destination = Fermenter(
+        tax_warehouse_id=master["warehouse"].id,
+        name="FV-COMBI",
+        capacity_l=3000,
+    )
+    db.add(destination)
+    db.commit()
+    client.get("/fermenters?section=wip")
+    token = client.cookies.get("brewfather_csrf")
+    response = client.post(
+        "/ui/transfers",
+        data={
+            "_csrf": token,
+            "batch_id": f"{batch.id}:{master['fermenter'].id}",
+            "type": "transfer",
+            "from_fermenter_id": "",
+            "to_fermenter_id": str(destination.id),
+            "volume_l": "40",
+            "tank_outcome": "REMAIN",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert services.batch_tank_volume(db, batch.id, master["fermenter"].id) == Decimal("60")
+    assert services.batch_tank_volume(db, batch.id, destination.id) == Decimal("40")
+    response = client.post(
+        "/ui/wip-loss",
+        data={
+            "_csrf": token,
+            "batch_id": f"{batch.id}:{destination.id}",
+            "fermenter_id": "",
+            "quantity_l": "5",
+            "reason": "test",
+            "reported_by": "brouwer",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert services.batch_tank_volume(db, batch.id, destination.id) == Decimal("35")
+    loss = db.query(LossEvent).one()
+    assert loss.batch_id == batch.id
+    assert loss.fermenter_id == destination.id
 
 
 def test_measured_loss_is_calculated_and_traceable(db):
@@ -302,7 +432,7 @@ def test_vat_without_hergisting_consumes_nothing_but_vat_with_hergisting_consume
 
 def test_bulk_entrepot_release_creates_ac4_in_liters(db):
     master = seed_master_data(db)
-    batch = make_batch(db, master, "BULK")
+    batch = make_batch(db, master, "BULK", planned_hl="10")
     lot = services.create_finished_good_lot(
         db,
         FinishedGoodLotCreate(
@@ -310,11 +440,13 @@ def test_bulk_entrepot_release_creates_ac4_in_liters(db):
             bulk=True,
             volume_l=Decimal("1000"),
             lot_code="BULK-001",
+            tank_outcome="EMPTY",
         ),
     )
     assert lot.bulk is True
     assert lot.storage_location_id is not None
     assert db.get(StorageLocation, lot.storage_location_id).name == "Entrepot"
+    assert services.fermenter_volume(db, master["fermenter"].id) == Decimal("0")
     release, declaration = services.create_release(
         db,
         ReleaseCreate(
@@ -351,6 +483,201 @@ def test_optional_aroma_is_consumed_from_its_lot(db):
         ),
     )
     assert services.lot_balance(db, aroma_lot.id) == Decimal("95")
+
+
+def test_bottling_rejects_lot_from_another_component(db):
+    master = seed_master_data(db)
+    batch = make_batch(db, master, "BOTTLE-WRONG-LOT")
+    ingredients = add_bottling_stock(db)
+    cap_lot = db.query(IngredientLot).filter_by(ingredient_id=ingredients["Kroonkurk"].id).one()
+    with pytest.raises(services.BusinessRuleError) as error:
+        services.create_finished_good_lot(
+            db,
+            FinishedGoodLotCreate(
+                batch_id=batch.id,
+                packaging_code="FLES_33CL",
+                lot_code="BOTTLE-WRONG-LOT-001",
+                quantity=1,
+                bottle_lot_id=cap_lot.id,
+                cap_lot_id=cap_lot.id,
+                manage_stock=True,
+            ),
+        )
+    assert error.value.code == "BOTTLING_LOT_MISMATCH"
+    assert db.query(FinishedGoodLot).count() == 0
+    assert services.lot_balance(db, cap_lot.id) == Decimal("1000")
+
+
+def test_bottling_lot_dropdowns_are_component_specific(db, client):
+    master = seed_master_data(db)
+    make_batch(db, master, "BOTTLE-FILTERS")
+    add_bottling_stock(db)
+    page = client.get("/finished-goods?section=lots")
+    assert page.status_code == 200
+    bottle = page.text.split('name="bottle_lot_id"', 1)[1].split("</select>", 1)[0]
+    cap = page.text.split('name="cap_lot_id"', 1)[1].split("</select>", 1)[0]
+    sugar = page.text.split('name="sugar_lot_id"', 1)[1].split("</select>", 1)[0]
+    yeast = page.text.split('name="yeast_lot_id"', 1)[1].split("</select>", 1)[0]
+    assert "Fles-LOT" in bottle
+    assert "Kroonkurk-LOT" not in bottle
+    assert "Kroonkurk-LOT" in cap
+    assert "Fles-LOT" not in cap
+    assert "Suiker-LOT" in sugar
+    assert "Fles-LOT" not in sugar
+    assert "Bottelgist-LOT" in yeast
+    assert "Suiker-LOT" not in yeast
+
+
+def test_planned_batch_cannot_create_bulk(db):
+    master = seed_master_data(db)
+    planned, _ = services.plan_batch(
+        db,
+        BatchCreate(
+            batch_number="PLANNED-BULK-INVALID",
+            beer_id=master["beer_type"].id,
+            fermenter_id=master["fermenter"].id,
+            planned_volume_hl=Decimal("1"),
+            production_date=date(2026, 1, 10),
+        ),
+    )
+    with pytest.raises(services.BusinessRuleError) as error:
+        services.create_finished_good_lot(
+            db,
+            FinishedGoodLotCreate(
+                batch_id=planned.id,
+                bulk=True,
+                volume_l=Decimal("100"),
+                lot_code="PLANNED-BULK-INVALID-LOT",
+                tank_outcome="EMPTY",
+            ),
+        )
+    assert error.value.code == "NO_ACTIVE_FERMENTER"
+    assert db.query(FinishedGoodLot).count() == 0
+    assert db.query(StockMovement).filter_by(type="PRODUCTION").count() == 0
+
+
+def test_fermenter_api_requires_active_warehouse(db, client):
+    master = seed_master_data(db)
+    payload = {
+        "tax_warehouse_id": master["warehouse"].id,
+        "name": "FV-API",
+        "capacity_l": 1000,
+    }
+    response = client.post("/api/v1/fermenters", json=payload)
+    assert response.status_code == 201
+    master["warehouse"].status = "INACTIVE"
+    db.commit()
+    response = client.post(
+        "/api/v1/fermenters",
+        json={**payload, "name": "FV-API-INACTIEF"},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "TAX_WAREHOUSE_INACTIVE"
+
+
+def test_full_tank_requires_empty_outcome(db):
+    master = seed_master_data(db)
+    batch = make_batch(db, master, "FULL-TANK-CHOICE")
+    with pytest.raises(services.BusinessRuleError) as error:
+        services.create_finished_good_lot(
+            db,
+            FinishedGoodLotCreate(
+                batch_id=batch.id,
+                packaging_type_id=master["packaging"].id,
+                lot_code="FULL-TANK-CHOICE-LOT",
+                quantity=400,
+            ),
+        )
+    assert error.value.code == "BOTTLING_REMAINDER_REQUIRED"
+    assert db.query(FinishedGoodLot).count() == 0
+    assert services.fermenter_volume(db, master["fermenter"].id) == Decimal("100")
+
+
+def test_receipt_normalizes_units_and_rejects_unknown_ingredient(db):
+    master = seed_master_data(db)
+    lot = receive_lot(db, master["ingredient"].id, "GRAM-LOT", "1000", datetime(2026, 1, 1, tzinfo=timezone.utc), "g")
+    movement = db.query(StockMovement).filter_by(ingredient_lot_id=lot.id).one()
+    assert movement.quantity == Decimal("1")
+    assert movement.unit == "kg"
+    with pytest.raises(services.BusinessRuleError) as error:
+        receive_lot(db, 999999, "UNKNOWN-INGREDIENT", "1", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert error.value.code == "INGREDIENT_NOT_FOUND"
+    with pytest.raises(services.BusinessRuleError) as error:
+        receive_lot(db, master["ingredient"].id, "BAD-UNIT", "1", datetime(2026, 1, 1, tzinfo=timezone.utc), "l")
+    assert error.value.code == "UNIT_CONVERSION_UNSUPPORTED"
+
+
+def test_release_derives_missing_legacy_entrepot_location(db):
+    master = seed_master_data(db)
+    batch = make_batch(db, master, "LEGACY-ENTREPOT")
+    lot = services.create_finished_good_lot(
+        db,
+        FinishedGoodLotCreate(
+            batch_id=batch.id,
+            packaging_type_id=master["packaging"].id,
+            lot_code="LEGACY-ENTREPOT-LOT",
+            quantity=1,
+        ),
+    )
+    lot.storage_location_id = None
+    db.commit()
+    release, _ = services.create_release(
+        db,
+        ReleaseCreate(
+            finished_good_lot_id=lot.id,
+            release_date=date(2026, 1, 10),
+            quantity=1,
+            plato=Decimal("9.4"),
+        ),
+    )
+    assert release.storage_location_id is not None
+    assert db.get(StorageLocation, release.storage_location_id).type == "ENTREPOT"
+
+
+def test_shipment_validates_lot_unit_and_available_stock(db):
+    master = seed_master_data(db)
+    customer = Customer(name="Testklant")
+    db.add(customer)
+    db.commit()
+    batch = make_batch(db, master, "SHIPMENT-VALIDATION")
+    lot = services.create_finished_good_lot(
+        db,
+        FinishedGoodLotCreate(
+            batch_id=batch.id,
+            packaging_type_id=master["packaging"].id,
+            lot_code="SHIPMENT-VALIDATION-LOT",
+            quantity=2,
+        ),
+    )
+    shipment = services.create_shipment(
+        db,
+        ShipmentCreate(
+            customer_id=customer.id,
+            shipment_date=date(2026, 1, 10),
+            lines=[ShipmentLineCreate(finished_good_lot_id=lot.id, quantity=1, unit="pcs")],
+        ),
+    )
+    assert shipment.id is not None
+    with pytest.raises(services.BusinessRuleError) as error:
+        services.create_shipment(
+            db,
+            ShipmentCreate(
+                customer_id=customer.id,
+                shipment_date=date(2026, 1, 10),
+                lines=[ShipmentLineCreate(finished_good_lot_id=lot.id, quantity=3, unit="pcs")],
+            ),
+        )
+    assert error.value.code == "INSUFFICIENT_FINISHED_STOCK"
+    with pytest.raises(services.BusinessRuleError) as error:
+        services.create_shipment(
+            db,
+            ShipmentCreate(
+                customer_id=customer.id,
+                shipment_date=date(2026, 1, 10),
+                lines=[ShipmentLineCreate(finished_good_lot_id=lot.id, quantity=1, unit="l")],
+            ),
+        )
+    assert error.value.code == "INVALID_SHIPMENT_UNIT"
 
 
 def test_workflow_pages_offer_brew_tank_and_bottling_actions(db, client):
@@ -511,7 +838,7 @@ def test_bottling_ui_uses_selected_packaging_and_defaults(db, client):
 
 def test_bulk_and_release_ui_accept_liters(db, client):
     master = seed_master_data(db)
-    batch = make_batch(db, master, "UI-BULK")
+    batch = make_batch(db, master, "UI-BULK", planned_hl="10")
     page = client.get("/finished-goods?section=entrepot")
     token = client.cookies.get("brewfather_csrf")
     assert page.status_code == 200
@@ -523,6 +850,7 @@ def test_bulk_and_release_ui_accept_liters(db, client):
             "bulk": "true",
             "manage_stock": "false",
             "volume_l": "1000",
+            "tank_outcome": "EMPTY",
             "lot_code": "UI-BULK-001",
         },
         follow_redirects=False,

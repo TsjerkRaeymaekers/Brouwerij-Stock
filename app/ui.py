@@ -106,6 +106,18 @@ def parse_optional_int_form(value) -> int | None:
         ) from exc
 
 
+def parse_batch_tank_form(value: str) -> tuple[int, int | None]:
+    parts = str(value).split(":")
+    try:
+        if len(parts) == 1:
+            return int(parts[0]), None
+        if len(parts) == 2:
+            return int(parts[0]), int(parts[1])
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Ongeldige batch/tankcombinatie") from exc
+    raise HTTPException(status_code=422, detail="Ongeldige batch/tankcombinatie")
+
+
 def parse_optional_decimal_form(value) -> Decimal | None:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
@@ -245,12 +257,7 @@ def inventory_context(db: Session, query: str = "", page: int = 1):
 
 
 def _current_batch_for_fermenter(db: Session, fermenter_id: int) -> Batch | None:
-    batches = db.query(Batch).order_by(Batch.id.desc()).all()
-    for batch in batches:
-        current = services.current_batch_fermenter(db, batch)
-        if current and current.id == fermenter_id:
-            return batch
-    return None
+    return services.current_batch_for_fermenter(db, fermenter_id)
 
 
 def fermenter_row(db: Session, fermenter: Fermenter) -> dict:
@@ -270,11 +277,13 @@ def fermenter_context(db: Session):
         fermenter_row(db, fermenter)
         for fermenter in db.query(Fermenter).order_by(Fermenter.name).all()
     ]
+    operational = services.operational_batches(db)
     return {
         "fermenter_rows": rows,
-        "fermenters": db.query(Fermenter).order_by(Fermenter.name).all(),
-        "warehouses": db.query(TaxWarehouse).order_by(TaxWarehouse.permit_number).all(),
-        "batches": db.query(Batch).order_by(Batch.batch_number).all(),
+        "fermenters": services.active_fermenters(db),
+        "warehouses": db.query(TaxWarehouse).filter_by(status="ACTIVE").order_by(TaxWarehouse.permit_number).all(),
+        "batches": list({item["batch"].id: item["batch"] for item in operational}.values()),
+        "operational_batches": operational,
         "transfers": db.query(FermenterTransfer).order_by(FermenterTransfer.id.desc()).all(),
         "storage_locations": db.query(StorageLocation).order_by(StorageLocation.name).all(),
     }
@@ -286,17 +295,28 @@ def finished_context(
     selected_fermenter_id: int | None = None,
     selected_packaging_code: str | None = None,
 ):
+    all_finished_lots = db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all()
     finished_rows = []
-    for lot in db.query(FinishedGoodLot).order_by(FinishedGoodLot.id.desc()).all():
+    packaged_release_lots = []
+    bulk_release_lots = []
+    for lot in all_finished_lots:
+        balance = services.finished_lot_balance(db, lot.id)
+        location = db.get(StorageLocation, lot.storage_location_id) if lot.storage_location_id else None
         finished_rows.append(
             {
                 "lot": lot,
                 "batch": db.get(Batch, lot.batch_id),
                 "packaging": db.get(PackagingType, lot.packaging_type_id),
-                "location": db.get(StorageLocation, lot.storage_location_id) if lot.storage_location_id else None,
-                "balance": services.finished_lot_balance(db, lot.id),
+                "location": location,
+                "balance": balance,
             }
         )
+        if balance <= 0 or (location is not None and location.type != "ENTREPOT"):
+            continue
+        if lot.bulk:
+            bulk_release_lots.append(lot)
+        else:
+            packaged_release_lots.append(lot)
     release_rows = []
     for release in db.query(ReleaseForConsumption).order_by(ReleaseForConsumption.id.desc()).all():
         release_rows.append(
@@ -309,22 +329,48 @@ def finished_context(
                 .first(),
             }
         )
-    ingredient_lots = [
-        {
-            "lot": lot,
-            "ingredient": db.get(Ingredient, lot.ingredient_id),
-            "balance": services.lot_balance(db, lot.id),
-        }
-        for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all()
-    ]
+    operational = services.operational_batches(db)
+    selected_item = next(
+        (
+            item
+            for item in operational
+            if item["batch"].id == selected_batch_id
+            and (selected_fermenter_id is None or item["fermenter"].id == selected_fermenter_id)
+        ),
+        None,
+    )
+    if selected_item is None and operational:
+        selected_item = operational[0]
+    if selected_item is not None:
+        selected_batch_id = selected_item["batch"].id
+        selected_fermenter_id = selected_item["fermenter"].id
+    location_query = db.query(StorageLocation)
+    ingredient_lots = []
+    for lot in db.query(IngredientLot).filter_by(status="ACTIVE").order_by(IngredientLot.id).all():
+        balance = services.lot_balance(db, lot.id)
+        if balance > 0:
+            ingredient_lots.append(
+                {
+                    "lot": lot,
+                    "ingredient": db.get(Ingredient, lot.ingredient_id),
+                    "balance": balance,
+                }
+            )
     return {
-        "batches": db.query(Batch).order_by(Batch.batch_number).all(),
+        "batches": list({item["batch"].id: item["batch"] for item in operational}.values()),
+        "operational_batches": operational,
         "packaging_types": db.query(PackagingType).order_by(PackagingType.name).all(),
         "packaging_options": services.bottling_packaging_options(db),
-        "storage_locations": db.query(StorageLocation).order_by(StorageLocation.name).all(),
+        "storage_locations": location_query.order_by(StorageLocation.name).all(),
         "ingredient_lots": ingredient_lots,
+        "bottling_lot_options": {
+            component: services.bottling_lot_options(db, component)
+            for component in ("bottle", "cap", "sugar", "yeast", "aroma")
+        },
         "finished_rows": finished_rows,
-        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all(),
+        "finished_lots": all_finished_lots,
+        "packaged_release_lots": packaged_release_lots,
+        "bulk_release_lots": bulk_release_lots,
         "release_rows": release_rows,
         "selected_batch_id": selected_batch_id,
         "selected_fermenter_id": selected_fermenter_id,
@@ -595,9 +641,16 @@ def shipments_context(db: Session):
                 "lines": db.query(ShipmentLine).filter_by(shipment_id=shipment.id).all(),
             }
         )
+    finished_lot_rows = []
+    for lot in db.query(FinishedGoodLot).filter_by(bulk=False).order_by(FinishedGoodLot.lot_code).all():
+        balance = services.finished_lot_balance(db, lot.id)
+        unit_volume = services.dec(lot.unit_volume_l)
+        if unit_volume > 0 and balance >= unit_volume:
+            finished_lot_rows.append({"lot": lot, "available": services.floor_int(balance / unit_volume)})
     return {
         "customers": db.query(Customer).order_by(Customer.name).all(),
-        "finished_lots": db.query(FinishedGoodLot).order_by(FinishedGoodLot.lot_code).all(),
+        "finished_lots": [row["lot"] for row in finished_lot_rows],
+        "finished_lot_rows": finished_lot_rows,
         "shipment_rows": rows,
     }
 
@@ -975,9 +1028,8 @@ def create_fermenter_ui(
     db: Session = Depends(get_db),
 ):
     try:
-        create_record(
+        services.create_fermenter(
             db,
-            Fermenter,
             FermenterCreate(
                 tax_warehouse_id=tax_warehouse_id,
                 name=name,
@@ -994,7 +1046,7 @@ def create_fermenter_ui(
 @router.post("/ui/transfers", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_transfer_ui(
     request: Request,
-    batch_id: int = Form(...),
+    batch_id: str = Form(...),
     type: str = Form(...),
     from_fermenter_id: str | None = Form(None),
     to_fermenter_id: str | None = Form(None),
@@ -1004,7 +1056,11 @@ def create_transfer_ui(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf_token)
-    from_id = parse_optional_int_form(from_fermenter_id)
+    batch_id, paired_fermenter_id = parse_batch_tank_form(batch_id)
+    if paired_fermenter_id is not None and type in {"transfer", "drain"}:
+        from_id = paired_fermenter_id
+    else:
+        from_id = parse_optional_int_form(from_fermenter_id)
     to_id = parse_optional_int_form(to_fermenter_id)
     try:
         services.create_transfer(
@@ -1026,8 +1082,8 @@ def create_transfer_ui(
 @router.post("/ui/wip-loss", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_wip_loss_ui(
     request: Request,
-    batch_id: int = Form(...),
-    fermenter_id: int = Form(...),
+    batch_id: str = Form(...),
+    fermenter_id: str | None = Form(None),
     quantity_l: str | None = Form(None),
     measured_volume_l: str | None = Form(None),
     reason: str = Form(...),
@@ -1036,12 +1092,16 @@ def create_wip_loss_ui(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf_token)
+    batch_id, paired_fermenter_id = parse_batch_tank_form(batch_id)
+    selected_fermenter_id = paired_fermenter_id or parse_optional_int_form(fermenter_id)
+    if selected_fermenter_id is None:
+        raise HTTPException(status_code=422, detail="Kies een gistvat")
     try:
         services.create_wip_loss(
             db,
             WipLossCreate(
                 batch_id=batch_id,
-                fermenter_id=fermenter_id,
+                fermenter_id=selected_fermenter_id,
                 quantity_l=parse_optional_decimal_form(quantity_l),
                 measured_volume_l=parse_optional_decimal_form(measured_volume_l),
                 reason=reason,
@@ -1099,7 +1159,8 @@ def finished_goods_page(
 @router.post("/ui/finished-goods", include_in_schema=False, dependencies=[Depends(require_loopback)])
 def create_finished_good_ui(
     request: Request,
-    batch_id: int = Form(...),
+    batch_id: str = Form(...),
+    fermenter_id: str | None = Form(None),
     packaging_type_id: str | None = Form(None),
     packaging_code: str | None = Form(None),
     lot_code: str | None = Form(None),
@@ -1123,6 +1184,8 @@ def create_finished_good_ui(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf_token)
+    batch_id, paired_fermenter_id = parse_batch_tank_form(batch_id)
+    selected_fermenter_id = paired_fermenter_id or parse_optional_int_form(fermenter_id)
     try:
         aroma_lot = parse_optional_int_form(aroma_lot_id)
         aroma_quantity = parse_optional_decimal_form(aroma_quantity_g)
@@ -1135,6 +1198,7 @@ def create_finished_good_ui(
             db,
             FinishedGoodLotCreate(
                 batch_id=batch_id,
+                fermenter_id=selected_fermenter_id,
                 packaging_type_id=parse_optional_int_form(packaging_type_id),
                 packaging_code=packaging_code or None,
                 lot_code=lot_code or None,

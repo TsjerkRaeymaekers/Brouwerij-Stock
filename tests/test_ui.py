@@ -55,6 +55,7 @@ def test_ui_stylesheet_is_served(client):
     assert "slice(0, 5)" in script.text
     assert "data-add-row" in script.text
     assert "data-drop-zone" in script.text
+    assert "setupWarehouseFilter" in script.text
 
 
 def test_batch_ui_automatically_uses_only_active_basislijst(db, client):
@@ -373,8 +374,8 @@ def test_workflow_sidebar_and_basislijst_sections(db, client):
     assert 'id="sidebar"' in dashboard.text
     assert "data-sidebar-toggle" in dashboard.text
     assert "Workflows" in dashboard.text
-    assert "/static/styles.css?v=workflow-11" in dashboard.text
-    assert "/static/app.js?v=workflow-11" in dashboard.text
+    assert "/static/styles.css?v=workflow-12" in dashboard.text
+    assert "/static/app.js?v=workflow-12" in dashboard.text
     batches = client.get("/batches")
     assert "data-batch-form" in batches.text
     overview = client.get("/basislijsten?section=overview")
