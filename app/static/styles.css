@@ -937,15 +937,13 @@ ol {
 
 .tank-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(440px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
   gap: 1rem;
   margin: 1rem 0 2rem;
-  overflow-x: auto;
-  padding-bottom: 0.75rem;
 }
 
 .tank-card {
-  min-width: 440px;
+  min-width: 0;
   padding: 1rem;
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
@@ -1030,33 +1028,18 @@ ol {
 
 @media (max-width: 1200px) {
   .tank-grid {
-    grid-template-columns: repeat(6, minmax(400px, 1fr));
-  }
-
-  .tank-card {
-    min-width: 400px;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
   }
 }
 
 @media (max-width: 800px) {
   .tank-grid {
-    grid-template-columns: repeat(6, minmax(360px, 1fr));
-  }
-
-  .tank-card {
-    min-width: 360px;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   }
 }
 
 @media (max-width: 560px) {
-  .tank-grid {
-    grid-template-columns: repeat(6, minmax(320px, 1fr));
-  }
-
-  .tank-card {
-    min-width: 320px;
-  }
-
+  .tank-grid,
   .form-grid {
     grid-template-columns: 1fr;
   }

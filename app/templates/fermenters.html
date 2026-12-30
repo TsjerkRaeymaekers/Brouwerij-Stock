@@ -30,7 +30,7 @@
   {% for row in fermenter_rows %}
   {% set tank = row.fermenter %}
   <article class="tank-card" aria-label="CCT-tank {{ tank.name }}">
-    <img class="tank-image" src="/fermenters/{{ tank.id }}/image.svg?v=workflow-9" alt="CCT-tank {{ tank.name }} met volume, batch, CIP, desinfectie en verliesinformatie binnenin de tank" loading="lazy">
+    <img class="tank-image" src="/fermenters/{{ tank.id }}/image.svg?v=workflow-10" alt="CCT-tank {{ tank.name }} met volume, batch, CIP, desinfectie en verliesinformatie binnenin de tank" loading="lazy">
     <div class="tank-actions">
       {% if row.current_batch %}<a class="button" href="/finished-goods?section=lots&batch_id={{ row.current_batch.id }}&fermenter_id={{ tank.id }}">Bottelen</a>{% endif %}
       <a class="button" href="/fermenters?section=wip&fermenter_id={{ tank.id }}&batch_id={{ row.current_batch.id if row.current_batch else '' }}">Transfer / verlies</a>
