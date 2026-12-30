@@ -471,6 +471,8 @@ def test_generated_cct_tank_svg_contains_live_information(db, client):
     assert root.tag == "{http://www.w3.org/2000/svg}svg"
     assert "FV &lt;1&gt; &amp; Co" in response.text
     assert "SVG-TANK" in response.text
+    assert "Bier: Testbier" in response.text
+    assert "Batch: SVG-TANK" in response.text
     assert "Volume:" in response.text
     assert "CIP:" in response.text
     assert 'text-anchor="middle"' in response.text
@@ -479,8 +481,9 @@ def test_generated_cct_tank_svg_contains_live_information(db, client):
     assert page.status_code == 200
     assert 'class="tank-image"' in page.text
     assert "tank-gauge" not in page.text
-    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-10" in page.text
+    assert "main-content-wide" in page.text
+    assert f"/fermenters/{master['fermenter'].id}/image.svg?v=workflow-11" in page.text
     stylesheet = client.get("/static/styles.css")
     assert "repeat(auto-fit" in stylesheet.text
-    assert "minmax(420px" in stylesheet.text
+    assert "minmax(360px" in stylesheet.text
     assert "repeat(6" not in stylesheet.text

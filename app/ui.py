@@ -909,10 +909,12 @@ def fermenter_svg(db: Session, fermenter: Fermenter) -> str:
         else "niet geregistreerd"
     )
     title = xml_escape(_svg_short(tank.name, 24))
+    beer_name = batch.beer.name if batch and batch.beer else "geen bier"
+    beer_text = xml_escape(_svg_short(beer_name, 22))
     batch_text = xml_escape(_svg_short(batch.batch_number if batch else "geen batch", 22))
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="420" height="440" viewBox="0 0 420 440" role="img" aria-labelledby="tank-title tank-desc" data-fermenter-id="{tank.id}">
   <title id="tank-title">CCT-tank {title}</title>
-  <desc id="tank-desc">Alleen de CCT-tank met volume, batch, CIP, desinfectie en verliesinformatie binnenin de tank.</desc>
+  <desc id="tank-desc">Alleen de CCT-tank met biernaam, batchnummer, volume, CIP, desinfectie en verliesinformatie binnenin de tank.</desc>
   <rect width="420" height="440" rx="16" fill="#f6f3ed"/>
   <g stroke="#573c2b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
     <path d="M210 5 V45 M175 45 H245 M210 5 V-5" fill="none"/>
@@ -923,13 +925,14 @@ def fermenter_svg(db: Session, fermenter: Fermenter) -> str:
     <path d="M360 105 H390 V285 H360" fill="none" stroke="#166534"/>
   </g>
   <g text-anchor="middle" fill="#292524" font-family="sans-serif">
-    <text x="210" y="98" font-size="20" font-weight="700">CCT {title}</text>
-    <text x="210" y="135" font-size="16">Volume: {_svg_number(row['volume'])} / {_svg_number(tank.capacity_l)} l</text>
-    <text x="210" y="170" font-size="16">Batch: {batch_text}</text>
-    <text x="210" y="205" font-size="16">CIP: {xml_escape(cip)}</text>
+    <text x="210" y="90" font-size="20" font-weight="700">CCT {title}</text>
+    <text x="210" y="120" font-size="16">Volume: {_svg_number(row['volume'])} / {_svg_number(tank.capacity_l)} l</text>
+    <text x="210" y="150" font-size="16">Bier: {beer_text}</text>
+    <text x="210" y="180" font-size="16">Batch: {batch_text}</text>
+    <text x="210" y="210" font-size="16">CIP: {xml_escape(cip)}</text>
     <text x="210" y="240" font-size="15">Desinfectie: {xml_escape(disinfection)}</text>
-    <text x="210" y="275" font-size="16">Verlies: {_svg_number(row['loss']['total_l'])} l</text>
-    <text x="210" y="305" font-size="15">Gem.: {_svg_number(row['loss']['average_per_batch_l'])} l/batch</text>
+    <text x="210" y="270" font-size="16">Verlies: {_svg_number(row['loss']['total_l'])} l</text>
+    <text x="210" y="300" font-size="15">Gem.: {_svg_number(row['loss']['average_per_batch_l'])} l/batch</text>
     <text x="210" y="335" font-size="13" fill="#6b625a">{_svg_number(volume_percent)}% gevuld</text>
   </g>
 </svg>"""

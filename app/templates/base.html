@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Brouwerij Stock{% endblock %}</title>
-  <link rel="stylesheet" href="/static/styles.css?v=workflow-10">
-  <script src="/static/app.js?v=workflow-10" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=workflow-11">
+  <script src="/static/app.js?v=workflow-11" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -88,7 +88,7 @@
       </details>
     </nav>
   </aside>
-  <main class="main-content">{% block content %}{% endblock %}</main>
+  <main class="main-content{% if path == '/fermenters' %} main-content-wide{% endif %}">{% block content %}{% endblock %}</main>
 </div>
 </body>
 </html>

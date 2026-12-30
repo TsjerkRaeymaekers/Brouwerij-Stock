@@ -828,6 +828,10 @@ ol {
   padding: 2.5rem clamp(1.5rem, 4vw, 3.5rem) 4rem;
 }
 
+.main-content-wide {
+  max-width: none;
+}
+
 .section-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -937,8 +941,9 @@ ol {
 
 .tank-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
   gap: 1rem;
+  width: 100%;
   margin: 1rem 0 2rem;
 }
 
@@ -1028,13 +1033,13 @@ ol {
 
 @media (max-width: 1200px) {
   .tank-grid {
-    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   }
 }
 
 @media (max-width: 800px) {
   .tank-grid {
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   }
 }
 
